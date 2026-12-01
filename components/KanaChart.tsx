@@ -12,6 +12,7 @@ import {
   SPECIAL_RULES,
 } from '@/lib/kana-data';
 import { useSpeechSupported, speakJapanese } from '@/lib/speech';
+import KanaStrokeAnimator from './KanaStrokeAnimator';
 
 type ChartTab = 'basic' | 'dakuten_handakuten' | 'yoon' | 'special';
 
@@ -270,7 +271,7 @@ export default function KanaChart() {
 
       {/* Main Content Split: Chart Grid (Left) + Inspector (Desktop Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-        <div className={tab === 'special' && !filteredSearchItems ? 'lg:col-span-12' : 'lg:col-span-8'}>
+        <div className={tab === 'special' && !filteredSearchItems ? 'lg:col-span-12' : 'lg:col-span-7'}>
           {filteredSearchItems ? (
             <div className="space-y-4">
               <p className="text-xs font-medium text-[#64748B]">
@@ -336,20 +337,20 @@ export default function KanaChart() {
               {SPECIAL_RULES.filter((r) => r.script === script).map((rule) => (
                 <article
                   key={rule.id}
-                  className="bg-white border border-[#E7E5E0] rounded-2xl p-6 space-y-4"
+                  className="bg-white border border-[#E7E5E0] rounded-2xl p-4 sm:p-6 space-y-4 min-w-0"
                 >
-                  <div className="flex items-start justify-between gap-4 border-b border-[#F0EEE9] pb-4">
-                    <div className="space-y-1">
-                      <h2 className="font-display text-lg font-bold text-[#18181B]">
+                  <div className="space-y-2 border-b border-[#F0EEE9] pb-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3">
+                      <h2 className="font-display text-base sm:text-lg font-bold text-[#18181B]">
                         {rule.title}
                       </h2>
-                      <p className="text-xs sm:text-sm text-[#64748B] leading-relaxed">
-                        {rule.shortDesc}
-                      </p>
+                      <span className="font-jp text-base sm:text-lg font-bold text-[#D9381E] break-words">
+                        {rule.symbol}
+                      </span>
                     </div>
-                    <span className="font-jp text-2xl font-bold text-[#D9381E] shrink-0">
-                      {rule.symbol}
-                    </span>
+                    <p className="text-xs sm:text-sm text-[#64748B] leading-relaxed">
+                      {rule.shortDesc}
+                    </p>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -383,8 +384,8 @@ export default function KanaChart() {
 
         {/* Desktop Sticky Inspector Card */}
         {(tab !== 'special' || filteredSearchItems) && selectedKana && (
-          <aside className="hidden lg:block lg:col-span-4 lg:sticky lg:top-24 bg-white border border-[#E7E5E0] rounded-2xl p-6 space-y-5">
-            <div className="flex items-center justify-between border-b border-[#F0EEE9] pb-3">
+          <aside className="hidden lg:block lg:col-span-5 lg:sticky lg:top-20 bg-white border border-[#E7E5E0] rounded-2xl p-5 xl:p-6 space-y-5">
+            <div className="flex items-center justify-between gap-2 border-b border-[#F0EEE9] pb-3">
               <span className="text-xs font-medium text-[#64748B]">
                 {selectedKana.script === 'hiragana' ? 'Hiragana' : 'Katakana'} ·{' '}
                 {getCategoryBadgeLabel(selectedKana.category)}
@@ -393,7 +394,7 @@ export default function KanaChart() {
                 <button
                   type="button"
                   onClick={() => speakJapanese(selectedKana.char)}
-                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-semibold text-[#18181B] bg-[#FAF9F6] hover:bg-[#F0EEE9] border border-[#E7E5E0] rounded-lg transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 text-xs font-semibold text-[#18181B] bg-[#FAF9F6] hover:bg-[#F0EEE9] border border-[#E7E5E0] rounded-lg transition-colors cursor-pointer shrink-0"
                 >
                   <Volume2 className="w-3.5 h-3.5 text-[#D9381E]" />
                   <span>Dengar</span>
@@ -401,39 +402,52 @@ export default function KanaChart() {
               )}
             </div>
 
-            <div className="py-4 text-center space-y-1">
-              <div className="font-jp text-8xl font-bold text-[#18181B] leading-none">
-                {selectedKana.char}
+            {/* Compact Identity + Pronunciation Row */}
+            <div className="flex items-start gap-4">
+              <div className="w-20 h-20 rounded-2xl bg-[#FAF9F6] border border-[#E7E5E0] flex flex-col items-center justify-center shrink-0">
+                <span className="font-jp text-4xl font-bold text-[#18181B] leading-none">
+                  {selectedKana.char}
+                </span>
+                <span className="text-xs font-bold text-[#D9381E] mt-1">
+                  {selectedKana.romaji}
+                </span>
               </div>
-              <div className="font-display text-3xl font-bold text-[#D9381E] pt-2">
-                {selectedKana.romaji}
-              </div>
-            </div>
 
-            <div className="space-y-4 pt-2 border-t border-[#F0EEE9]">
-              <div className="space-y-1">
+              <div className="space-y-1 flex-1 min-w-0">
                 <h3 className="text-xs font-semibold text-[#18181B]">Cara Pengucapan</h3>
-                <p className="text-sm text-[#52525B] leading-relaxed">
+                <p className="text-xs sm:text-sm text-[#52525B] leading-relaxed">
                   {selectedKana.pronunciationTip}
                 </p>
               </div>
+            </div>
 
+            <div className="pt-4 border-t border-[#F0EEE9]">
+              <KanaStrokeAnimator
+                key={`desk-${selectedKana.id}`}
+                char={selectedKana.char}
+                script={selectedKana.script}
+              />
+            </div>
+
+            <div className="pt-4 border-t border-[#F0EEE9]">
               <button
                 type="button"
                 onClick={() => speakJapanese(selectedKana.exampleWord.kana)}
-                className="w-full text-left p-4 rounded-xl bg-[#FAF9F6] hover:bg-[#F0EEE9] border border-[#E7E5E0] transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                className="w-full text-left p-3.5 rounded-xl bg-[#FAF9F6] hover:bg-[#F0EEE9] border border-[#E7E5E0] transition-colors flex items-center justify-between gap-3 cursor-pointer"
               >
-                <div>
+                <div className="min-w-0">
                   <p className="text-[11px] font-medium text-[#64748B]">Contoh Kosakata</p>
-                  <p className="font-jp text-lg font-bold text-[#18181B] mt-0.5">
-                    {selectedKana.exampleWord.kana}
-                  </p>
-                  <p className="text-xs text-[#52525B]">
-                    <span className="font-semibold text-[#D9381E]">
+                  <div className="flex flex-wrap items-baseline gap-x-2 mt-0.5">
+                    <span className="font-jp text-lg font-bold text-[#18181B]">
+                      {selectedKana.exampleWord.kana}
+                    </span>
+                    <span className="text-xs font-semibold text-[#D9381E]">
                       {selectedKana.exampleWord.romaji}
-                    </span>{' '}
-                    — {selectedKana.exampleWord.meaning}
-                  </p>
+                    </span>
+                    <span className="text-xs text-[#52525B]">
+                      — {selectedKana.exampleWord.meaning}
+                    </span>
+                  </div>
                 </div>
                 {speechSupported && <Volume2 className="w-4 h-4 text-[#64748B] shrink-0" />}
               </button>
@@ -458,9 +472,9 @@ export default function KanaChart() {
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-              className="relative z-10 w-full bg-white rounded-t-3xl p-6 pb-8 space-y-5 border-t border-[#E7E5E0]"
+              className="relative z-10 w-full max-h-[88vh] overflow-y-auto bg-white rounded-t-3xl p-5 sm:p-6 pb-8 space-y-5 border-t border-[#E7E5E0]"
             >
-              <div className="w-10 h-1.5 bg-[#D4D4D8] rounded-full mx-auto -mt-2" />
+              <div className="w-10 h-1.5 bg-[#D4D4D8] rounded-full mx-auto -mt-1" />
 
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-[#64748B]">
@@ -477,31 +491,39 @@ export default function KanaChart() {
                 </button>
               </div>
 
-              <div className="flex items-center gap-6">
-                <div className="w-24 h-24 rounded-2xl bg-[#FAF9F6] border border-[#E7E5E0] flex flex-col items-center justify-center shrink-0">
-                  <span className="font-jp text-5xl font-bold text-[#18181B] leading-none">
+              <div className="flex items-center gap-4">
+                <div className="w-20 h-20 rounded-2xl bg-[#FAF9F6] border border-[#E7E5E0] flex flex-col items-center justify-center shrink-0">
+                  <span className="font-jp text-4xl font-bold text-[#18181B] leading-none">
                     {selectedKana.char}
                   </span>
-                  <span className="text-sm font-bold text-[#D9381E] mt-1">
+                  <span className="text-xs font-bold text-[#D9381E] mt-1">
                     {selectedKana.romaji}
                   </span>
                 </div>
 
-                <div className="space-y-2 flex-1">
-                  <p className="text-sm text-[#52525B] leading-relaxed">
+                <div className="space-y-2 flex-1 min-w-0">
+                  <p className="text-xs sm:text-sm text-[#52525B] leading-relaxed">
                     {selectedKana.pronunciationTip}
                   </p>
                   {speechSupported && (
                     <button
                       type="button"
                       onClick={() => speakJapanese(selectedKana.char)}
-                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-[#D9381E] rounded-lg"
+                      className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-semibold text-white bg-[#D9381E] rounded-lg"
                     >
                       <Volume2 className="w-3.5 h-3.5" />
                       <span>Putar Suara</span>
                     </button>
                   )}
                 </div>
+              </div>
+
+              <div className="pt-3 border-t border-[#F0EEE9]">
+                <KanaStrokeAnimator
+                  key={`mob-${selectedKana.id}`}
+                  char={selectedKana.char}
+                  script={selectedKana.script}
+                />
               </div>
 
               <button

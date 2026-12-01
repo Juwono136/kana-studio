@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ActiveQuizSession,
   DEFAULT_QUIZ_CONFIG,
@@ -200,68 +201,78 @@ export default function KanaStudioApp() {
       />
 
       <main className="flex-1">
-        {view === 'home' && (
-          <HeroSection
-            stats={stats}
-            hasActiveSession={hasValidActiveSession}
-            onStartQuiz={handleHeroQuickStart}
-            onNavigate={navigateTo}
-          />
-        )}
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={view === 'results' && latestResult ? `results-${latestResult.id}` : view}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+          >
+            {view === 'home' && (
+              <HeroSection
+                stats={stats}
+                hasActiveSession={hasValidActiveSession}
+                onStartQuiz={handleHeroQuickStart}
+                onNavigate={navigateTo}
+              />
+            )}
 
-        {view === 'setup' && (
-          <QuizSetup
-            config={config}
-            activeSession={activeSession}
-            nowMs={nowMs}
-            onChangeConfig={handleChangeConfig}
-            onStartNewSession={() => startQuizWithConfig(config)}
-            onResumeSession={() => navigateTo('quiz')}
-            onDiscardActiveSession={handleDiscardActiveSession}
-          />
-        )}
+            {view === 'setup' && (
+              <QuizSetup
+                config={config}
+                activeSession={activeSession}
+                nowMs={nowMs}
+                onChangeConfig={handleChangeConfig}
+                onStartNewSession={() => startQuizWithConfig(config)}
+                onResumeSession={() => navigateTo('quiz')}
+                onDiscardActiveSession={handleDiscardActiveSession}
+              />
+            )}
 
-        {view === 'quiz' && activeSession && (
-          <QuizActive
-            key={activeSession.id}
-            session={activeSession}
-            onUpdateSession={handleUpdateActiveSession}
-            onCompleteSession={handleCompleteSession}
-          />
-        )}
+            {view === 'quiz' && activeSession && (
+              <QuizActive
+                key={activeSession.id}
+                session={activeSession}
+                onUpdateSession={handleUpdateActiveSession}
+                onCompleteSession={handleCompleteSession}
+              />
+            )}
 
-        {view === 'quiz' && !activeSession && (
-          <QuizSetup
-            config={config}
-            activeSession={null}
-            nowMs={nowMs}
-            onChangeConfig={handleChangeConfig}
-            onStartNewSession={() => startQuizWithConfig(config)}
-            onResumeSession={() => navigateTo('quiz')}
-            onDiscardActiveSession={handleDiscardActiveSession}
-          />
-        )}
+            {view === 'quiz' && !activeSession && (
+              <QuizSetup
+                config={config}
+                activeSession={null}
+                nowMs={nowMs}
+                onChangeConfig={handleChangeConfig}
+                onStartNewSession={() => startQuizWithConfig(config)}
+                onResumeSession={() => navigateTo('quiz')}
+                onDiscardActiveSession={handleDiscardActiveSession}
+              />
+            )}
 
-        {view === 'results' && latestResult && (
-          <QuizResults
-            summary={latestResult}
-            onRetrySameConfig={() => startQuizWithConfig(latestResult.config)}
-            onChangeConfig={() => navigateTo('setup')}
-            isFromHistory={viewingFromHistory}
-            onBackToHistory={() => navigateTo('history')}
-          />
-        )}
+            {view === 'results' && latestResult && (
+              <QuizResults
+                summary={latestResult}
+                onRetrySameConfig={() => startQuizWithConfig(latestResult.config)}
+                onChangeConfig={() => navigateTo('setup')}
+                isFromHistory={viewingFromHistory}
+                onBackToHistory={() => navigateTo('history')}
+              />
+            )}
 
-        {view === 'chart' && <KanaChart />}
+            {view === 'chart' && <KanaChart />}
 
-        {view === 'history' && (
-          <HistoryView
-            history={history}
-            onInspectSession={handleInspectHistorySession}
-            onStartQuiz={() => navigateTo('setup')}
-            onClearAllData={handleClearAllCookieData}
-          />
-        )}
+            {view === 'history' && (
+              <HistoryView
+                history={history}
+                onInspectSession={handleInspectHistorySession}
+                onStartQuiz={() => navigateTo('setup')}
+                onClearAllData={handleClearAllCookieData}
+              />
+            )}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* Quiet Footer on Desktop */}
