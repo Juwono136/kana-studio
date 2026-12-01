@@ -1,0 +1,6 @@
+{
+  "name": "Kana Studio",
+  "description": "Aplikasi belajar dan latihan huruf Hiragana & Katakana bahasa Jepang lengkap untuk pemula, responsif dan tersimpan di cookie sesi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
