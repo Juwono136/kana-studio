@@ -18,8 +18,8 @@ export interface QuizAnswerRecord {
   script: KanaScript | 'mixed';
   category: KanaCategory;
   prompt: string;
-  promptSub?: string; // e.g., Indonesian meaning or hint
-  questionLabel: string; // e.g., "Tebak Huruf · Hiragana"
+  promptSub?: string;
+  questionLabel: string;
   options: string[];
   selectedAnswer: string;
   correctAnswer: string;
@@ -73,7 +73,13 @@ export const DEFAULT_STATS: LifetimeStats = {
 };
 
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
-const CHUNK_SIZE = 3200; // safe encoded bytes per cookie (<4096 limit)
+// Hard safety cap per cookie to prevent HTTP 431 (Request Header Fields Too Large) on Vercel/CDNs
+const MAX_SINGLE_COOKIE_BYTES = 1200;
+
+const LS_ACTIVE_ANSWERS_KEY = 'ks_active_answers_v1';
+const LS_HISTORY_ANSWERS_KEY = 'ks_history_answers_v1';
+
+const LEGACY_PREFIXES = ['ks_cfg', 'ks_stats', 'ks_active', 'ks_hist'];
 
 function getRawCookies(): Record<string, string> {
   if (typeof document === 'undefined') return {};
@@ -89,11 +95,26 @@ function getRawCookies(): Record<string, string> {
   return map;
 }
 
-function writeRawCookie(name: string, encodedValue: string, maxAge = COOKIE_MAX_AGE): void {
+function writeRawCookie(name: string, rawValue: string, maxAge = COOKIE_MAX_AGE): void {
   if (typeof document === 'undefined') return;
+  const encoded = encodeURIComponent(rawValue);
+  if (encoded.length > MAX_SINGLE_COOKIE_BYTES) {
+    return;
+  }
   const secureFlag =
     typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure' : '';
-  document.cookie = `${name}=${encodedValue}; path=/; max-age=${maxAge}; SameSite=Lax${secureFlag}`;
+  document.cookie = `${name}=${encoded}; path=/; max-age=${maxAge}; SameSite=Lax${secureFlag}`;
+}
+
+function readRawCookie(name: string): string | null {
+  const cookies = getRawCookies();
+  const val = cookies[name];
+  if (val === undefined) return null;
+  try {
+    return decodeURIComponent(val);
+  } catch {
+    return null;
+  }
 }
 
 function deleteRawCookie(name: string): void {
@@ -101,32 +122,47 @@ function deleteRawCookie(name: string): void {
   document.cookie = `${name}=; path=/; max-age=0; SameSite=Lax`;
 }
 
-function setChunkedCookie(prefix: string, data: unknown): void {
-  if (typeof document === 'undefined') return;
-  const encoded = encodeURIComponent(JSON.stringify(data));
-  const totalChunks = Math.max(1, Math.ceil(encoded.length / CHUNK_SIZE));
-
-  for (let i = 0; i < totalChunks; i++) {
-    const slice = encoded.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
-    writeRawCookie(`${prefix}_${i}`, slice);
-  }
-  writeRawCookie(`${prefix}_n`, String(totalChunks));
-
-  // Clean up any leftover chunks from previous longer writes
-  const existing = getRawCookies();
-  let extraIdx = totalChunks;
-  while (existing[`${prefix}_${extraIdx}`] !== undefined) {
-    deleteRawCookie(`${prefix}_${extraIdx}`);
-    extraIdx++;
+// Local web storage helpers (kept off HTTP headers so cookies remain < 1.5KB total)
+function safeReadWebStorage<T>(key: string): T | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(key) ?? window.sessionStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
   }
 }
 
-function getChunkedCookie<T>(prefix: string): T | null {
-  if (typeof document === 'undefined') return null;
-  const cookies = getRawCookies();
+function safeWriteWebStorage(key: string, value: unknown): void {
+  if (typeof window === 'undefined') return;
+  const json = JSON.stringify(value);
+  try {
+    window.localStorage.setItem(key, json);
+  } catch {
+    try {
+      window.sessionStorage.setItem(key, json);
+    } catch {
+      // Ignore if storage quota is disabled
+    }
+  }
+}
+
+function safeRemoveWebStorage(key: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(key);
+    window.sessionStorage.removeItem(key);
+  } catch {
+    // Ignore
+  }
+}
+
+// One-time cleanup/migration of legacy chunked cookies (ks_*_0..N, ks_*_n) that caused HTTP 431
+let legacyCleaned = false;
+
+function readLegacyChunked<T>(cookies: Record<string, string>, prefix: string): T | null {
   const countStr = cookies[`${prefix}_n`];
   if (!countStr) return null;
-
   const count = Number.parseInt(countStr, 10);
   if (!Number.isFinite(count) || count <= 0) return null;
 
@@ -144,82 +180,244 @@ function getChunkedCookie<T>(prefix: string): T | null {
   }
 }
 
-function clearChunkedCookie(prefix: string): void {
+function cleanupAndMigrateLegacyCookies(): void {
+  if (legacyCleaned || typeof document === 'undefined') return;
+  legacyCleaned = true;
+
   const cookies = getRawCookies();
-  deleteRawCookie(`${prefix}_n`);
+  const hasLegacyChunks = Object.keys(cookies).some((k) =>
+    LEGACY_PREFIXES.some((prefix) => k.startsWith(`${prefix}_`))
+  );
+  if (!hasLegacyChunks) return;
+
+  // Migrate readable values into compact format before purging bloated cookies
+  const oldCfg = readLegacyChunked<Partial<QuizConfig>>(cookies, 'ks_cfg');
+  if (oldCfg && !readRawCookie('ks_cfg')) {
+    saveQuizConfig({
+      script: oldCfg.script ?? DEFAULT_QUIZ_CONFIG.script,
+      category: oldCfg.category ?? DEFAULT_QUIZ_CONFIG.category,
+      questionType: oldCfg.questionType ?? DEFAULT_QUIZ_CONFIG.questionType,
+      durationMinutes: oldCfg.durationMinutes ?? DEFAULT_QUIZ_CONFIG.durationMinutes,
+    });
+  }
+
+  const oldStats = readLegacyChunked<Partial<LifetimeStats>>(cookies, 'ks_stats');
+  if (oldStats && !readRawCookie('ks_stats')) {
+    saveLifetimeStats({
+      totalSessions: oldStats.totalSessions ?? 0,
+      totalAnswered: oldStats.totalAnswered ?? 0,
+      totalCorrect: oldStats.totalCorrect ?? 0,
+      bestScore: oldStats.bestScore ?? 0,
+      lastPracticedAt: oldStats.lastPracticedAt ?? null,
+    });
+  }
+
+  const oldActive = readLegacyChunked<ActiveQuizSession>(cookies, 'ks_active');
+  if (oldActive?.id && !readRawCookie('ks_active')) {
+    saveActiveSession(oldActive);
+  }
+
+  const oldHist = readLegacyChunked<QuizSessionSummary[]>(cookies, 'ks_hist');
+  if (Array.isArray(oldHist) && oldHist.length > 0 && !readRawCookie('ks_hist')) {
+    writeCompactHistory(oldHist);
+  }
+
+  // Purge all legacy chunked keys
   for (const key of Object.keys(cookies)) {
-    if (key.startsWith(`${prefix}_`)) {
+    if (LEGACY_PREFIXES.some((prefix) => key.startsWith(`${prefix}_`))) {
       deleteRawCookie(key);
     }
   }
 }
 
-export function loadQuizConfig(): QuizConfig {
-  const stored = getChunkedCookie<Partial<QuizConfig>>('ks_cfg');
-  if (!stored) return DEFAULT_QUIZ_CONFIG;
+// Compact serializers
+function serializeConfig(c: QuizConfig): string {
+  return `${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}`;
+}
+
+function parseConfig(raw: string): QuizConfig | null {
+  const parts = raw.split('|');
+  if (parts.length !== 4) return null;
+  const dur = Number.parseInt(parts[3], 10);
+  if (![1, 5, 10, 20, 30].includes(dur)) return null;
   return {
-    script: stored.script ?? DEFAULT_QUIZ_CONFIG.script,
-    category: stored.category ?? DEFAULT_QUIZ_CONFIG.category,
-    questionType: stored.questionType ?? DEFAULT_QUIZ_CONFIG.questionType,
-    durationMinutes: stored.durationMinutes ?? DEFAULT_QUIZ_CONFIG.durationMinutes,
+    script: (parts[0] as ScriptMode) || DEFAULT_QUIZ_CONFIG.script,
+    category: (parts[1] as CategoryFilter) || DEFAULT_QUIZ_CONFIG.category,
+    questionType: (parts[2] as QuestionTypeFilter) || DEFAULT_QUIZ_CONFIG.questionType,
+    durationMinutes: dur as QuizDurationMinutes,
   };
 }
 
+interface CompactHistoryEntry {
+  id: string;
+  cfg: string;
+  st: number;
+  fn: number;
+  du: number;
+  tq: number;
+  cc: number;
+  wc: number;
+  sc: number;
+}
+
+function writeCompactHistory(summaries: QuizSessionSummary[]): void {
+  const trimmed = summaries.slice(0, 6);
+  const compactList: CompactHistoryEntry[] = trimmed.map((s) => ({
+    id: s.id,
+    cfg: serializeConfig(s.config),
+    st: s.startedAt,
+    fn: s.finishedAt,
+    du: s.durationSecondsUsed,
+    tq: s.totalQuestions,
+    cc: s.correctCount,
+    wc: s.wrongCount,
+    sc: s.score,
+  }));
+
+  // Guarantee cookie stays safely under MAX_SINGLE_COOKIE_BYTES
+  let sliceCount = compactList.length;
+  while (sliceCount > 0) {
+    const candidate = JSON.stringify(compactList.slice(0, sliceCount));
+    if (encodeURIComponent(candidate).length <= MAX_SINGLE_COOKIE_BYTES) {
+      writeRawCookie('ks_hist', candidate);
+      break;
+    }
+    sliceCount--;
+  }
+  if (sliceCount === 0) {
+    deleteRawCookie('ks_hist');
+  }
+
+  // Persist detailed answers map in web storage keyed by session id
+  const existingMap =
+    safeReadWebStorage<Record<string, QuizAnswerRecord[]>>(LS_HISTORY_ANSWERS_KEY) ?? {};
+  const nextMap: Record<string, QuizAnswerRecord[]> = {};
+  for (const s of trimmed.slice(0, sliceCount || trimmed.length)) {
+    const ans = s.answers && s.answers.length > 0 ? s.answers : existingMap[s.id] ?? [];
+    nextMap[s.id] = ans.slice(0, 120);
+  }
+  safeWriteWebStorage(LS_HISTORY_ANSWERS_KEY, nextMap);
+}
+
+export function loadQuizConfig(): QuizConfig {
+  cleanupAndMigrateLegacyCookies();
+  const raw = readRawCookie('ks_cfg');
+  if (!raw) return DEFAULT_QUIZ_CONFIG;
+  return parseConfig(raw) ?? DEFAULT_QUIZ_CONFIG;
+}
+
 export function saveQuizConfig(config: QuizConfig): void {
-  setChunkedCookie('ks_cfg', config);
+  cleanupAndMigrateLegacyCookies();
+  writeRawCookie('ks_cfg', serializeConfig(config));
 }
 
 export function loadLifetimeStats(): LifetimeStats {
-  const stored = getChunkedCookie<Partial<LifetimeStats>>('ks_stats');
-  if (!stored) return DEFAULT_STATS;
+  cleanupAndMigrateLegacyCookies();
+  const raw = readRawCookie('ks_stats');
+  if (!raw) return DEFAULT_STATS;
+  const parts = raw.split('|');
+  if (parts.length < 5) return DEFAULT_STATS;
   return {
-    totalSessions: stored.totalSessions ?? 0,
-    totalAnswered: stored.totalAnswered ?? 0,
-    totalCorrect: stored.totalCorrect ?? 0,
-    bestScore: stored.bestScore ?? 0,
-    lastPracticedAt: stored.lastPracticedAt ?? null,
+    totalSessions: Number.parseInt(parts[0], 10) || 0,
+    totalAnswered: Number.parseInt(parts[1], 10) || 0,
+    totalCorrect: Number.parseInt(parts[2], 10) || 0,
+    bestScore: Number.parseInt(parts[3], 10) || 0,
+    lastPracticedAt: parts[4] === '0' ? null : Number.parseInt(parts[4], 10) || null,
   };
 }
 
 export function saveLifetimeStats(stats: LifetimeStats): void {
-  setChunkedCookie('ks_stats', stats);
+  cleanupAndMigrateLegacyCookies();
+  const encoded = [
+    stats.totalSessions,
+    stats.totalAnswered,
+    stats.totalCorrect,
+    stats.bestScore,
+    stats.lastPracticedAt ?? 0,
+  ].join('|');
+  writeRawCookie('ks_stats', encoded);
 }
 
 export function loadActiveSession(): ActiveQuizSession | null {
-  const active = getChunkedCookie<ActiveQuizSession>('ks_active');
-  if (!active || !active.id || !active.config) return null;
-  return active;
+  cleanupAndMigrateLegacyCookies();
+  const raw = readRawCookie('ks_active');
+  if (!raw) return null;
+  const parts = raw.split('~');
+  if (parts.length !== 4) return null;
+
+  const id = parts[0];
+  const config = parseConfig(parts[1]);
+  const startedAt = Number.parseInt(parts[2], 10);
+  const endAt = Number.parseInt(parts[3], 10);
+  if (!id || !config || !Number.isFinite(startedAt) || !Number.isFinite(endAt)) {
+    return null;
+  }
+
+  const stored = safeReadWebStorage<{ id: string; answers: QuizAnswerRecord[] }>(
+    LS_ACTIVE_ANSWERS_KEY
+  );
+  const answers = stored && stored.id === id && Array.isArray(stored.answers) ? stored.answers : [];
+
+  return {
+    id,
+    config,
+    startedAt,
+    endAt,
+    answers,
+  };
 }
 
 export function saveActiveSession(session: ActiveQuizSession): void {
-  // Keep up to 120 recent answers in active session cookie
-  const trimmed: ActiveQuizSession = {
-    ...session,
-    answers: session.answers.slice(-120),
-  };
-  setChunkedCookie('ks_active', trimmed);
+  cleanupAndMigrateLegacyCookies();
+  // Store tiny active metadata in cookie (~90 bytes)
+  const meta = `${session.id}~${serializeConfig(session.config)}~${session.startedAt}~${session.endAt}`;
+  writeRawCookie('ks_active', meta);
+
+  // Store detailed answer records in localStorage so HTTP Cookie header stays tiny
+  safeWriteWebStorage(LS_ACTIVE_ANSWERS_KEY, {
+    id: session.id,
+    answers: session.answers.slice(-150),
+  });
 }
 
 export function clearActiveSession(): void {
-  clearChunkedCookie('ks_active');
+  deleteRawCookie('ks_active');
+  safeRemoveWebStorage(LS_ACTIVE_ANSWERS_KEY);
 }
 
 export function loadSessionHistory(): QuizSessionSummary[] {
-  const list = getChunkedCookie<QuizSessionSummary[]>('ks_hist');
-  return Array.isArray(list) ? list : [];
+  cleanupAndMigrateLegacyCookies();
+  const raw = readRawCookie('ks_hist');
+  if (!raw) return [];
+
+  try {
+    const entries = JSON.parse(raw) as CompactHistoryEntry[];
+    if (!Array.isArray(entries)) return [];
+    const answersMap =
+      safeReadWebStorage<Record<string, QuizAnswerRecord[]>>(LS_HISTORY_ANSWERS_KEY) ?? {};
+
+    return entries.map((e) => ({
+      id: e.id,
+      config: parseConfig(e.cfg) ?? DEFAULT_QUIZ_CONFIG,
+      startedAt: e.st,
+      finishedAt: e.fn,
+      durationSecondsUsed: e.du,
+      totalQuestions: e.tq,
+      correctCount: e.cc,
+      wrongCount: e.wc,
+      score: e.sc,
+      answers: Array.isArray(answersMap[e.id]) ? answersMap[e.id] : [],
+    }));
+  } catch {
+    return [];
+  }
 }
 
 export function appendSessionToHistory(summary: QuizSessionSummary): QuizSessionSummary[] {
   const existing = loadSessionHistory();
-  // Compact answers if very long so cookie storage stays lean & fast across 8 sessions
-  const compacted: QuizSessionSummary = {
-    ...summary,
-    answers: summary.answers.slice(0, 80),
-  };
-  const updated = [compacted, ...existing].slice(0, 8);
-  setChunkedCookie('ks_hist', updated);
+  const updated = [summary, ...existing].slice(0, 6);
+  writeCompactHistory(updated);
 
-  // Update lifetime stats in cookie
   const currentStats = loadLifetimeStats();
   const nextStats: LifetimeStats = {
     totalSessions: currentStats.totalSessions + 1,
@@ -237,8 +435,19 @@ export function appendSessionToHistory(summary: QuizSessionSummary): QuizSession
 }
 
 export function clearAllCookieSessionData(): void {
-  clearChunkedCookie('ks_cfg');
-  clearChunkedCookie('ks_stats');
-  clearChunkedCookie('ks_active');
-  clearChunkedCookie('ks_hist');
+  deleteRawCookie('ks_cfg');
+  deleteRawCookie('ks_stats');
+  deleteRawCookie('ks_active');
+  deleteRawCookie('ks_hist');
+
+  // Also purge any legacy chunked cookies if present
+  const cookies = getRawCookies();
+  for (const key of Object.keys(cookies)) {
+    if (LEGACY_PREFIXES.some((prefix) => key.startsWith(`${prefix}_`))) {
+      deleteRawCookie(key);
+    }
+  }
+
+  safeRemoveWebStorage(LS_ACTIVE_ANSWERS_KEY);
+  safeRemoveWebStorage(LS_HISTORY_ANSWERS_KEY);
 }
