@@ -255,7 +255,15 @@ export default function QuizResults({
                   {/* Prompt + Answers comparison */}
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
                     <div className="md:col-span-4 space-y-1">
-                      <div className="font-jp text-3xl sm:text-4xl font-bold text-[#18181B] break-words">
+                      <div
+                        className={`font-jp font-bold text-[#18181B] break-words leading-snug ${
+                          ans.prompt.length > 14
+                            ? 'text-lg sm:text-xl'
+                            : ans.prompt.length > 4
+                              ? 'text-2xl sm:text-3xl'
+                              : 'text-3xl sm:text-4xl'
+                        }`}
+                      >
                         {ans.prompt}
                       </div>
                       {ans.promptSub && (

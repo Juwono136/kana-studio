@@ -2,15 +2,728 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { CheckCircle2, Clock, Flag, Loader2, Volume2, XCircle } from 'lucide-react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  Flag,
+  Loader2,
+  RotateCcw,
+  Volume2,
+  XCircle,
+} from 'lucide-react';
 import { ActiveQuizSession, QuizAnswerRecord } from '@/lib/cookie-session';
-import { QuestionDeckGenerator, QuizQuestion } from '@/lib/quiz-engine';
+import {
+  BankToken,
+  MatchPairItem,
+  QuestionDeckGenerator,
+  QuizQuestion,
+  shuffleArray,
+} from '@/lib/quiz-engine';
 import { useSpeechSupported, speakJapanese } from '@/lib/speech';
+import { QuizLoadingSkeleton } from './LoadingSkeleton';
+
+interface DeckLike {
+  nextQuestion(): QuizQuestion;
+}
 
 interface QuizActiveProps {
   session: ActiveQuizSession;
   onUpdateSession: (updated: ActiveQuizSession) => void;
   onCompleteSession: (finalSession: ActiveQuizSession) => void;
+}
+
+interface QuestionStageProps {
+  question: QuizQuestion;
+  questionNumber: number;
+  speechSupported: boolean;
+  onRecordAnswer: (record: QuizAnswerRecord) => void;
+  onNextQuestion: () => void;
+}
+
+function QuestionStage({
+  question,
+  questionNumber,
+  speechSupported,
+  onRecordAnswer,
+  onNextQuestion,
+}: QuestionStageProps) {
+  const fmt = question.format;
+
+  // Shared check/feedback state for interactive formats
+  const [checkedResult, setCheckedResult] = useState<{
+    isCorrect: boolean;
+    selectedDisplay: string;
+  } | null>(null);
+
+  // 1. Multiple Choice / Word Selection / Fill Blank / Complete Sentence choice
+  const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
+
+  // 2. Match Pairs state (left & right columns independently shuffled once on mount)
+  const [leftItems] = useState<MatchPairItem[]>(() =>
+    question.matchPairs ? shuffleArray(question.matchPairs) : []
+  );
+  const [rightItems] = useState<MatchPairItem[]>(() =>
+    question.matchPairs ? shuffleArray(question.matchPairs) : []
+  );
+  const [activeLeftId, setActiveLeftId] = useState<string | null>(null);
+  const [activeRightId, setActiveRightId] = useState<string | null>(null);
+  const [matchedIds, setMatchedIds] = useState<string[]>([]);
+  const [pairMistakes, setPairMistakes] = useState(0);
+  const [wrongPairFlash, setWrongPairFlash] = useState<{
+    leftId: string;
+    rightId: string;
+  } | null>(null);
+
+  // 3. Word Bank / Sentence Translation state
+  const [placedTokens, setPlacedTokens] = useState<BankToken[]>([]);
+
+  const submitAnswer = useCallback(
+    (selectedAnswer: string, isCorrect: boolean, autoAdvance: boolean) => {
+      const safeSelected = (selectedAnswer || '-').trim().slice(0, 300) || '-';
+      const safeCorrect = (question.correctAnswer || '-').trim().slice(0, 300) || '-';
+
+      const record: QuizAnswerRecord = {
+        id: question.id,
+        exerciseFormat: question.format,
+        questionType: question.questionType,
+        script: question.script,
+        category: question.category,
+        prompt: question.prompt,
+        promptSub: question.promptSub,
+        questionLabel: question.questionLabel,
+        options: question.options.slice(0, 4),
+        selectedAnswer: safeSelected,
+        correctAnswer: safeCorrect,
+        isCorrect,
+        explanation: question.explanation,
+        answeredAt: Date.now(),
+      };
+
+      setCheckedResult({ isCorrect, selectedDisplay: safeSelected });
+      onRecordAnswer(record);
+
+      if (autoAdvance) {
+        window.setTimeout(() => {
+          onNextQuestion();
+        }, 520);
+      }
+    },
+    [onNextQuestion, onRecordAnswer, question]
+  );
+
+  // Handler: Multiple Choice (instant submit)
+  const handleSelectMcq = useCallback(
+    (option: string) => {
+      if (checkedResult) return;
+      setSelectedChoice(option);
+      submitAnswer(option, option === question.correctAnswer, true);
+    },
+    [checkedResult, question.correctAnswer, submitAnswer]
+  );
+
+  // Handler: Check for selection / fill_blank / complete_sentence
+  const handleCheckSelectedChoice = useCallback(() => {
+    if (checkedResult || !selectedChoice) return;
+    submitAnswer(selectedChoice, selectedChoice === question.correctAnswer, false);
+  }, [checkedResult, question.correctAnswer, selectedChoice, submitAnswer]);
+
+  // Handler: Match Pairs tapping
+  const evaluatePair = useCallback(
+    (leftId: string, rightId: string) => {
+      if (checkedResult || wrongPairFlash) return;
+      if (leftId === rightId) {
+        const nextMatched = [...matchedIds, leftId];
+        setMatchedIds(nextMatched);
+        setActiveLeftId(null);
+        setActiveRightId(null);
+
+        const matchedObj = leftItems.find((p) => p.id === leftId);
+        if (speechSupported && matchedObj?.speak) {
+          speakJapanese(matchedObj.speak);
+        }
+
+        if (nextMatched.length === leftItems.length) {
+          const isPerfect = pairMistakes === 0;
+          const summaryStr = isPerfect
+            ? `${leftItems.length}/${leftItems.length} pasangan tepat`
+            : `${leftItems.length}/${leftItems.length} cocok (${pairMistakes} kekeliruan)`;
+          submitAnswer(summaryStr, isPerfect, false);
+        }
+      } else {
+        setPairMistakes((m) => m + 1);
+        setWrongPairFlash({ leftId, rightId });
+        window.setTimeout(() => {
+          setWrongPairFlash(null);
+          setActiveLeftId(null);
+          setActiveRightId(null);
+        }, 420);
+      }
+    },
+    [checkedResult, leftItems, matchedIds, pairMistakes, speechSupported, submitAnswer, wrongPairFlash]
+  );
+
+  const handleTapLeft = (id: string) => {
+    if (checkedResult || matchedIds.includes(id) || wrongPairFlash) return;
+    if (activeRightId) {
+      evaluatePair(id, activeRightId);
+    } else {
+      setActiveLeftId((prev) => (prev === id ? null : id));
+    }
+  };
+
+  const handleTapRight = (id: string) => {
+    if (checkedResult || matchedIds.includes(id) || wrongPairFlash) return;
+    if (activeLeftId) {
+      evaluatePair(activeLeftId, id);
+    } else {
+      setActiveRightId((prev) => (prev === id ? null : id));
+    }
+  };
+
+  // Handler: Word Bank / Sentence Translation token toggling
+  const placedIdSet = useMemo(() => new Set(placedTokens.map((t) => t.id)), [placedTokens]);
+
+  const handleAddToken = (tok: BankToken) => {
+    if (checkedResult || placedIdSet.has(tok.id)) return;
+    setPlacedTokens((prev) => [...prev, tok]);
+  };
+
+  const handleRemoveToken = (tokId: string) => {
+    if (checkedResult) return;
+    setPlacedTokens((prev) => prev.filter((t) => t.id !== tokId));
+  };
+
+  const handleCheckWordBank = useCallback(() => {
+    if (checkedResult || placedTokens.length === 0) return;
+    const expectedTokens = question.correctTokens ?? [];
+    if (fmt === 'sentence_translation') {
+      const userAnswer = placedTokens.map((t) => t.text).join(' ').trim();
+      const targetAnswer = expectedTokens.join(' ').trim();
+      const isCorrect = userAnswer.toLowerCase() === targetAnswer.toLowerCase();
+      submitAnswer(userAnswer, isCorrect, false);
+    } else {
+      const userJoined = placedTokens.map((t) => t.text).join('').replace(/\s+/g, '');
+      const targetJoined = expectedTokens.join('').replace(/\s+/g, '');
+      const userDisplay = placedTokens.map((t) => t.text).join(' ');
+      const isCorrect = userJoined === targetJoined;
+      submitAnswer(userDisplay, isCorrect, false);
+    }
+  }, [checkedResult, fmt, placedTokens, question.correctTokens, submitAnswer]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (fmt === 'multiple_choice' && !checkedResult) {
+        const idx = ['1', '2', '3', '4'].indexOf(e.key);
+        if (idx !== -1 && question.options[idx]) {
+          e.preventDefault();
+          handleSelectMcq(question.options[idx]);
+        }
+        return;
+      }
+
+      if (e.key === 'Enter' && checkedResult && fmt !== 'multiple_choice') {
+        e.preventDefault();
+        onNextQuestion();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [checkedResult, fmt, handleSelectMcq, onNextQuestion, question.options]);
+
+  const isLongPrompt =
+    question.questionType === 'sentence' ||
+    question.questionType === 'bunpou' ||
+    question.prompt.length > 8;
+  const isShortOptions = question.options.every((opt) => opt.length <= 12);
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -8 }}
+      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+      className="bg-white border border-[#E7E5E0] rounded-2xl p-5 sm:p-8 space-y-6"
+    >
+      {/* Question Header */}
+      <div className="flex items-center justify-between gap-3 border-b border-[#F0EEE9] pb-3.5">
+        <p className="text-xs sm:text-sm font-medium text-[#64748B] tabular-nums min-w-0 leading-snug">
+          Soal #{questionNumber} · {question.questionLabel}
+        </p>
+        {speechSupported && question.speakText && (
+          <button
+            type="button"
+            onClick={() => speakJapanese(question.speakText)}
+            aria-label="Dengarkan pelafalan soal"
+            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-medium text-[#18181B] bg-[#FAF9F6] hover:bg-[#F0EEE9] border border-[#E7E5E0] rounded-lg transition-colors cursor-pointer shrink-0"
+          >
+            <Volume2 className="w-3.5 h-3.5 text-[#D9381E]" />
+            <span>Suara</span>
+          </button>
+        )}
+      </div>
+
+      {/* Instruction */}
+      <p className="text-xs sm:text-sm text-[#64748B] text-center px-1">{question.instruction}</p>
+
+      {/* FORMAT 1: MULTIPLE CHOICE */}
+      {fmt === 'multiple_choice' && (
+        <>
+          <div className="py-2 sm:py-4 text-center space-y-2.5">
+            <div
+              className={`font-jp font-bold text-[#18181B] select-none leading-tight break-words ${
+                question.questionType === 'char' ||
+                (question.questionType === 'kanji' && question.prompt.length <= 2)
+                  ? 'text-6xl sm:text-8xl py-2'
+                  : isLongPrompt
+                    ? 'text-xl sm:text-3xl py-2'
+                    : 'text-3xl sm:text-5xl py-2'
+              }`}
+            >
+              {question.prompt}
+            </div>
+            {question.promptSub && (
+              <p className="text-xs sm:text-sm font-medium text-[#52525B]">{question.promptSub}</p>
+            )}
+          </div>
+
+          <div
+            className={`grid gap-2.5 sm:gap-3 ${
+              isShortOptions ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'
+            }`}
+          >
+            {question.options.map((option, idx) => {
+              const isSelected = selectedChoice === option;
+              const isCorrectOption = option === question.correctAnswer;
+
+              let stateStyle =
+                'bg-[#FAF9F6] text-[#18181B] border-[#E7E5E0] hover:border-[#18181B] hover:bg-[#F4F2ED]';
+
+              if (checkedResult) {
+                if (isCorrectOption) {
+                  stateStyle = 'bg-[#ECFDF5] text-[#065F46] border-[#059669]';
+                } else if (isSelected && !isCorrectOption) {
+                  stateStyle = 'bg-[#FEF2F2] text-[#991B1B] border-[#DC2626]';
+                } else {
+                  stateStyle = 'bg-[#FAF9F6] text-[#94A3B8] border-[#E7E5E0] opacity-60';
+                }
+              }
+
+              return (
+                <button
+                  key={`${question.id}-opt-${idx}`}
+                  type="button"
+                  disabled={Boolean(checkedResult)}
+                  onClick={() => handleSelectMcq(option)}
+                  className={`relative min-h-[56px] sm:min-h-[68px] p-3 sm:p-4 rounded-xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9381E] ${stateStyle}`}
+                >
+                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                    <span className="w-6 h-6 rounded-md bg-white border border-[#E7E5E0] text-xs font-semibold text-[#64748B] flex items-center justify-center shrink-0 tabular-nums">
+                      {idx + 1}
+                    </span>
+                    <span
+                      className={`font-semibold leading-snug break-words min-w-0 ${
+                        question.questionType === 'char' && option.length <= 3
+                          ? 'font-jp text-lg sm:text-2xl'
+                          : 'text-sm sm:text-base'
+                      }`}
+                    >
+                      {option}
+                    </span>
+                  </div>
+
+                  {checkedResult && isCorrectOption && (
+                    <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" />
+                  )}
+                  {checkedResult && isSelected && !isCorrectOption && (
+                    <XCircle className="w-4 h-4 text-[#DC2626] shrink-0" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {/* FORMAT 2: MATCH THE PAIRS */}
+      {fmt === 'match_pairs' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between text-xs text-[#64748B] tabular-nums px-1">
+            <span>
+              Cocokkan: <strong className="text-[#18181B]">{matchedIds.length}</strong> /{' '}
+              {leftItems.length} pasangan
+            </span>
+            <span>
+              Kekeliruan:{' '}
+              <strong className={pairMistakes > 0 ? 'text-[#DC2626]' : 'text-[#059669]'}>
+                {pairMistakes}
+              </strong>
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:gap-4">
+            {/* Left Column (Japanese) */}
+            <div className="space-y-2.5">
+              {leftItems.map((item) => {
+                const isMatched = matchedIds.includes(item.id);
+                const isActive = activeLeftId === item.id;
+                const isWrong = wrongPairFlash?.leftId === item.id;
+
+                return (
+                  <button
+                    key={`left-${item.id}`}
+                    type="button"
+                    disabled={isMatched || Boolean(checkedResult)}
+                    onClick={() => handleTapLeft(item.id)}
+                    className={`w-full min-h-[54px] px-3 py-2.5 rounded-xl border text-center font-jp font-semibold text-sm sm:text-base transition-all break-words cursor-pointer disabled:cursor-default ${
+                      isMatched
+                        ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46] opacity-75'
+                        : isWrong
+                          ? 'bg-[#FEF2F2] border-[#DC2626] text-[#991B1B]'
+                          : isActive
+                            ? 'bg-[#18181B] border-[#18181B] text-white'
+                            : 'bg-[#FAF9F6] border-[#E7E5E0] text-[#18181B] hover:border-[#18181B]'
+                    }`}
+                  >
+                    {item.left}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Right Column (Meaning / Romaji) */}
+            <div className="space-y-2.5">
+              {rightItems.map((item) => {
+                const isMatched = matchedIds.includes(item.id);
+                const isActive = activeRightId === item.id;
+                const isWrong = wrongPairFlash?.rightId === item.id;
+
+                return (
+                  <button
+                    key={`right-${item.id}`}
+                    type="button"
+                    disabled={isMatched || Boolean(checkedResult)}
+                    onClick={() => handleTapRight(item.id)}
+                    className={`w-full min-h-[54px] px-3 py-2.5 rounded-xl border text-center font-medium text-xs sm:text-sm transition-all break-words cursor-pointer disabled:cursor-default ${
+                      isMatched
+                        ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46] opacity-75'
+                        : isWrong
+                          ? 'bg-[#FEF2F2] border-[#DC2626] text-[#991B1B]'
+                          : isActive
+                            ? 'bg-[#D9381E] border-[#D9381E] text-white'
+                            : 'bg-[#FAF9F6] border-[#E7E5E0] text-[#18181B] hover:border-[#D9381E]'
+                    }`}
+                  >
+                    {item.right}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* FORMAT 3: WORD SELECTION */}
+      {fmt === 'word_selection' && (
+        <div className="space-y-5">
+          <div className="py-2 sm:py-3 text-center space-y-1.5">
+            <div className="font-display text-xl sm:text-3xl font-bold text-[#18181B] break-words">
+              {question.prompt}
+            </div>
+            {question.promptSub && (
+              <p className="text-xs sm:text-sm font-medium text-[#52525B]">{question.promptSub}</p>
+            )}
+          </div>
+
+          <div
+            className={`grid gap-2.5 sm:gap-3 ${
+              (question.wordChoices?.length ?? 0) >= 6
+                ? 'grid-cols-2 sm:grid-cols-3'
+                : 'grid-cols-1 sm:grid-cols-2'
+            }`}
+          >
+            {(question.wordChoices ?? []).map((choice, idx) => {
+              const isSelected = selectedChoice === choice.text;
+              const isCorrectOption = choice.text === question.correctAnswer;
+
+              let cardClass =
+                'bg-[#FAF9F6] border-[#E7E5E0] text-[#18181B] hover:border-[#18181B]';
+              if (checkedResult) {
+                if (isCorrectOption) {
+                  cardClass = 'bg-[#ECFDF5] border-[#059669] text-[#065F46]';
+                } else if (isSelected && !isCorrectOption) {
+                  cardClass = 'bg-[#FEF2F2] border-[#DC2626] text-[#991B1B]';
+                } else {
+                  cardClass = 'bg-[#FAF9F6] border-[#E7E5E0] text-[#94A3B8] opacity-60';
+                }
+              } else if (isSelected) {
+                cardClass = 'bg-[#18181B] border-[#18181B] text-white';
+              }
+
+              return (
+                <button
+                  key={`${question.id}-wc-${idx}`}
+                  type="button"
+                  disabled={Boolean(checkedResult)}
+                  onClick={() => setSelectedChoice(choice.text)}
+                  className={`min-h-[68px] p-3.5 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-1 cursor-pointer disabled:cursor-default ${cardClass}`}
+                >
+                  <span
+                    className={`font-jp font-bold leading-snug break-words ${
+                      choice.text.length <= 2 ? 'text-2xl sm:text-3xl' : 'text-base sm:text-lg'
+                    }`}
+                  >
+                    {choice.text}
+                  </span>
+                  {choice.sub && (
+                    <span
+                      className={`font-jp text-xs ${
+                        isSelected && !checkedResult ? 'text-[#D4D4D8]' : 'text-[#64748B]'
+                      }`}
+                    >
+                      {choice.sub}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* FORMAT 4 & 5: FILL IN THE BLANKS / COMPLETE THE SENTENCE */}
+      {(fmt === 'fill_blank' || fmt === 'complete_sentence') && (
+        <div className="space-y-5">
+          <div className="bg-[#FAF9F6] border border-[#E7E5E0] rounded-2xl p-4 sm:p-6 text-center space-y-2.5">
+            <div className="font-jp text-lg sm:text-2xl font-bold text-[#18181B] leading-relaxed break-words">
+              {question.sentenceParts ? (
+                <>
+                  <span>{question.sentenceParts[0]}</span>
+                  <span
+                    className={`inline-flex items-center justify-center min-w-[68px] px-3 py-1 mx-1 rounded-xl border-2 text-base sm:text-xl align-middle transition-colors ${
+                      checkedResult
+                        ? selectedChoice === question.correctAnswer
+                          ? 'bg-[#ECFDF5] border-[#059669] text-[#065F46]'
+                          : 'bg-[#FEF2F2] border-[#DC2626] text-[#991B1B]'
+                        : selectedChoice
+                          ? 'bg-[#18181B] border-[#18181B] text-white'
+                          : 'bg-white border-dashed border-[#D9381E]/60 text-[#D9381E]'
+                    }`}
+                  >
+                    {selectedChoice || '・・・'}
+                  </span>
+                  <span>{question.sentenceParts[1]}</span>
+                </>
+              ) : (
+                <span>{question.prompt}</span>
+              )}
+            </div>
+            {question.promptSub && (
+              <p className="text-xs sm:text-sm font-medium text-[#52525B]">{question.promptSub}</p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
+            {question.options.map((opt, idx) => {
+              const isSelected = selectedChoice === opt;
+              const isCorrectOption = opt === question.correctAnswer;
+
+              let chipClass =
+                'bg-[#FAF9F6] border-[#E7E5E0] text-[#18181B] hover:border-[#18181B]';
+              if (checkedResult) {
+                if (isCorrectOption) {
+                  chipClass = 'bg-[#ECFDF5] border-[#059669] text-[#065F46]';
+                } else if (isSelected && !isCorrectOption) {
+                  chipClass = 'bg-[#FEF2F2] border-[#DC2626] text-[#991B1B]';
+                } else {
+                  chipClass = 'bg-[#FAF9F6] border-[#E7E5E0] text-[#94A3B8] opacity-60';
+                }
+              } else if (isSelected) {
+                chipClass = 'bg-[#18181B] border-[#18181B] text-white';
+              }
+
+              return (
+                <button
+                  key={`${question.id}-slot-${idx}`}
+                  type="button"
+                  disabled={Boolean(checkedResult)}
+                  onClick={() => setSelectedChoice(opt)}
+                  className={`min-h-[46px] px-4 py-2.5 rounded-xl border font-jp text-sm sm:text-base font-semibold transition-all cursor-pointer disabled:cursor-default ${chipClass}`}
+                >
+                  {opt}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* FORMAT 6 & 7: WORD BANK & SENTENCE TRANSLATION */}
+      {(fmt === 'word_bank' || fmt === 'sentence_translation') && (
+        <div className="space-y-5">
+          <div className="text-center space-y-1.5">
+            <div
+              className={`font-bold text-[#18181B] leading-snug break-words ${
+                fmt === 'sentence_translation'
+                  ? 'font-jp text-xl sm:text-3xl'
+                  : 'font-display text-lg sm:text-2xl'
+              }`}
+            >
+              {question.prompt}
+            </div>
+            {question.promptSub && (
+              <p className="text-xs sm:text-sm font-medium text-[#52525B]">{question.promptSub}</p>
+            )}
+          </div>
+
+          {/* Assembly Answer Tray */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs text-[#64748B]">
+              <span>Susunan Jawaban Anda:</span>
+              {placedTokens.length > 0 && !checkedResult && (
+                <button
+                  type="button"
+                  onClick={() => setPlacedTokens([])}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#64748B] hover:text-[#DC2626] cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+
+            <div
+              className={`min-h-[76px] p-3.5 rounded-2xl border-2 flex flex-wrap items-center gap-2 transition-colors ${
+                checkedResult
+                  ? checkedResult.isCorrect
+                    ? 'bg-[#ECFDF5]/60 border-[#059669]'
+                    : 'bg-[#FEF2F2]/60 border-[#DC2626]'
+                  : 'bg-[#FAF9F6] border-dashed border-[#D6D3CB]'
+              }`}
+            >
+              {placedTokens.length === 0 ? (
+                <span className="text-xs sm:text-sm text-[#94A3B8] mx-auto">
+                  Ketuk blok kata di bawah untuk menyusun jawaban
+                </span>
+              ) : (
+                placedTokens.map((tok) => (
+                  <button
+                    key={`placed-${tok.id}`}
+                    type="button"
+                    disabled={Boolean(checkedResult)}
+                    onClick={() => handleRemoveToken(tok.id)}
+                    className={`min-h-[40px] px-3.5 py-1.5 rounded-xl border bg-white border-[#18181B]/25 text-sm sm:text-base font-semibold text-[#18181B] shadow-2xs transition-all cursor-pointer disabled:cursor-default ${
+                      fmt === 'word_bank' ? 'font-jp' : ''
+                    }`}
+                  >
+                    {tok.text}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* Shuffled Word Bank Pool */}
+          <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 pt-1">
+            {(question.bankTokens ?? []).map((tok) => {
+              const used = placedIdSet.has(tok.id);
+              return (
+                <button
+                  key={tok.id}
+                  type="button"
+                  disabled={used || Boolean(checkedResult)}
+                  onClick={() => handleAddToken(tok)}
+                  className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-sm sm:text-base font-semibold transition-all ${
+                    fmt === 'word_bank' ? 'font-jp' : ''
+                  } ${
+                    used
+                      ? 'bg-[#F0EEE9] border-[#E7E5E0] text-transparent select-none cursor-default'
+                      : 'bg-white border-[#E7E5E0] text-[#18181B] hover:border-[#18181B] hover:bg-[#FAF9F6] shadow-2xs cursor-pointer active:scale-[0.97]'
+                  }`}
+                >
+                  {tok.text}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Action / Check / Feedback Footer */}
+      <div className="pt-2 space-y-3">
+        {/* Check Button for non-instant formats before checking */}
+        {!checkedResult && fmt !== 'multiple_choice' && fmt !== 'match_pairs' && (
+          <button
+            type="button"
+            disabled={
+              fmt === 'word_bank' || fmt === 'sentence_translation'
+                ? placedTokens.length === 0
+                : !selectedChoice
+            }
+            onClick={
+              fmt === 'word_bank' || fmt === 'sentence_translation'
+                ? handleCheckWordBank
+                : handleCheckSelectedChoice
+            }
+            className="w-full min-h-[48px] px-6 py-3 bg-[#18181B] hover:bg-[#27272A] disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm sm:text-base font-semibold rounded-xl transition-all cursor-pointer"
+          >
+            Periksa Jawaban
+          </button>
+        )}
+
+        {/* Feedback Banner */}
+        {checkedResult && (
+          <motion.div
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.15 }}
+            className={`w-full p-4 rounded-xl border space-y-3 ${
+              checkedResult.isCorrect
+                ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 text-xs sm:text-sm font-semibold">
+              {checkedResult.isCorrect ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              ) : (
+                <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-1 min-w-0">
+                <p>
+                  {checkedResult.isCorrect
+                    ? 'Jawaban Benar!'
+                    : `Kurang tepat · Kunci jawaban: ${question.correctAnswer}`}
+                </p>
+                {fmt !== 'multiple_choice' && (
+                  <p className="font-normal text-xs opacity-90 leading-relaxed">
+                    {question.explanation}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {fmt !== 'multiple_choice' && (
+              <button
+                type="button"
+                onClick={onNextQuestion}
+                className={`w-full min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold text-white inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                  checkedResult.isCorrect
+                    ? 'bg-[#059669] hover:bg-[#047857]'
+                    : 'bg-[#DC2626] hover:bg-[#B91C1C]'
+                }`}
+              >
+                <span>Soal Berikutnya</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
+          </motion.div>
+        )}
+      </div>
+    </motion.div>
+  );
 }
 
 export default function QuizActive({
@@ -19,42 +732,56 @@ export default function QuizActive({
   onCompleteSession,
 }: QuizActiveProps) {
   const speechSupported = useSpeechSupported();
-  const [deck] = useState<QuestionDeckGenerator>(
-    () => new QuestionDeckGenerator(session.config)
-  );
+  const isN5Module = Boolean(session.config.module && session.config.module.startsWith('n5_'));
 
-  const [currentQuestion, setCurrentQuestion] = useState<QuizQuestion>(() =>
-    deck.nextQuestion()
-  );
-  const [selectedOption, setSelectedOption] = useState<string | null>(null);
-  const [isLocked, setIsLocked] = useState(false);
+  const [deckState, setDeckState] = useState<{
+    deck: DeckLike;
+    question: QuizQuestion;
+  } | null>(() => {
+    if (isN5Module) return null;
+    const kanaDeck = new QuestionDeckGenerator(session.config);
+    return {
+      deck: kanaDeck,
+      question: kanaDeck.nextQuestion(),
+    };
+  });
+
+  useEffect(() => {
+    if (!isN5Module) return;
+    let active = true;
+    import('@/lib/n5-quiz-engine').then(({ N5DeckGenerator }) => {
+      if (!active) return;
+      const n5Deck = new N5DeckGenerator(session.config);
+      setDeckState({
+        deck: n5Deck,
+        question: n5Deck.nextQuestion(),
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [isN5Module, session.config]);
+
   const [confirmEnd, setConfirmEnd] = useState(false);
-
-  // Smooth transition & skeleton state when timer expires or session finishes
   const [isFinalizing, setIsFinalizing] = useState(false);
   const [finishReason, setFinishReason] = useState<'timeout' | 'manual'>('timeout');
 
   const totalDurationMs = session.config.durationMinutes * 60 * 1000;
   const [remainingMs, setRemainingMs] = useState<number>(totalDurationMs);
 
-  // Keep latest session ref for timer completion callback
   const latestSessionRef = useRef(session);
   useEffect(() => {
     latestSessionRef.current = session;
   }, [session]);
   const completedRef = useRef(false);
 
-  const beginFinalize = useCallback(
-    (reason: 'timeout' | 'manual') => {
-      if (completedRef.current) return;
-      completedRef.current = true;
-      setFinishReason(reason);
-      setIsFinalizing(true);
-    },
-    []
-  );
+  const beginFinalize = useCallback((reason: 'timeout' | 'manual') => {
+    if (completedRef.current) return;
+    completedRef.current = true;
+    setFinishReason(reason);
+    setIsFinalizing(true);
+  }, []);
 
-  // Complete after smooth skeleton transition delay
   useEffect(() => {
     if (!isFinalizing) return;
     const timer = window.setTimeout(() => {
@@ -63,7 +790,6 @@ export default function QuizActive({
     return () => window.clearTimeout(timer);
   }, [isFinalizing, onCompleteSession]);
 
-  // Countdown timer synced to wall-clock endAt
   useEffect(() => {
     const tick = () => {
       if (completedRef.current) return;
@@ -82,76 +808,34 @@ export default function QuizActive({
     };
   }, [beginFinalize]);
 
-  const handleSelectOption = useCallback(
-    (option: string) => {
-      if (isLocked || completedRef.current) return;
-
-      setSelectedOption(option);
-      setIsLocked(true);
-
-      const isCorrect = option === currentQuestion.correctAnswer;
-      const answerRecord: QuizAnswerRecord = {
-        id: currentQuestion.id,
-        questionType: currentQuestion.questionType,
-        script: currentQuestion.script,
-        category: currentQuestion.category,
-        prompt: currentQuestion.prompt,
-        promptSub: currentQuestion.promptSub,
-        questionLabel: currentQuestion.questionLabel,
-        options: currentQuestion.options,
-        selectedAnswer: option,
-        correctAnswer: currentQuestion.correctAnswer,
-        isCorrect,
-        explanation: currentQuestion.explanation,
-        answeredAt: Date.now(),
-      };
-
+  const handleRecordAnswer = useCallback(
+    (answerRecord: QuizAnswerRecord) => {
+      if (completedRef.current) return;
       const nextSession: ActiveQuizSession = {
         ...latestSessionRef.current,
         answers: [...latestSessionRef.current.answers, answerRecord],
       };
-
       latestSessionRef.current = nextSession;
       onUpdateSession(nextSession);
-
-      // Advance smoothly after brief visual feedback
-      window.setTimeout(() => {
-        if (completedRef.current) return;
-        if (latestSessionRef.current.endAt - Date.now() <= 0) {
-          beginFinalize('timeout');
-          return;
-        }
-        setSelectedOption(null);
-        setIsLocked(false);
-        setCurrentQuestion(deck.nextQuestion());
-      }, 480);
     },
-    [beginFinalize, currentQuestion, deck, isLocked, onUpdateSession]
+    [onUpdateSession]
   );
 
-  // Keyboard shortcuts (1-4) for fast desktop answering
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (isLocked || isFinalizing) return;
-      const idx = ['1', '2', '3', '4'].indexOf(e.key);
-      if (idx !== -1 && currentQuestion.options[idx]) {
-        e.preventDefault();
-        handleSelectOption(currentQuestion.options[idx]);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentQuestion.options, handleSelectOption, isFinalizing, isLocked]);
-
-  const remainingSecondsTotal = Math.ceil(remainingMs / 1000);
-  const mins = Math.floor(remainingSecondsTotal / 60);
-  const secs = remainingSecondsTotal % 60;
-  const formattedTime = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  const isUrgent = remainingSecondsTotal <= 15;
-  const progressPercent = Math.max(
-    0,
-    Math.min(100, (remainingMs / totalDurationMs) * 100)
-  );
+  const handleNextQuestion = useCallback(() => {
+    if (completedRef.current) return;
+    if (latestSessionRef.current.endAt - Date.now() <= 0) {
+      beginFinalize('timeout');
+      return;
+    }
+    setDeckState((prev) =>
+      prev
+        ? {
+            deck: prev.deck,
+            question: prev.deck.nextQuestion(),
+          }
+        : null
+    );
+  }, [beginFinalize]);
 
   const { correctCount, wrongCount } = useMemo(() => {
     let correct = 0;
@@ -163,15 +847,22 @@ export default function QuizActive({
     return { correctCount: correct, wrongCount: wrong };
   }, [session.answers]);
 
-  const isLongPrompt =
-    currentQuestion.questionType === 'sentence' || currentQuestion.prompt.length > 8;
-  const isShortOptions = currentQuestion.options.every((opt) => opt.length <= 12);
+  const currentQuestion = deckState?.question ?? null;
+  if (!deckState || !currentQuestion) {
+    return <QuizLoadingSkeleton />;
+  }
+
+  const remainingSecondsTotal = Math.ceil(remainingMs / 1000);
+  const mins = Math.floor(remainingSecondsTotal / 60);
+  const secs = remainingSecondsTotal % 60;
+  const formattedTime = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  const isUrgent = remainingSecondsTotal <= 15;
+  const progressPercent = Math.max(0, Math.min(100, (remainingMs / totalDurationMs) * 100));
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-4 pb-12 md:py-10">
       <AnimatePresence mode="wait">
         {isFinalizing ? (
-          /* Smooth Transition Loading & Skeleton View before Results */
           <motion.div
             key="quiz-finalizing-skeleton"
             initial={{ opacity: 0, y: 10 }}
@@ -181,7 +872,6 @@ export default function QuizActive({
             className="space-y-6"
             aria-live="polite"
           >
-            {/* Status Banner */}
             <div className="bg-white border border-[#E7E5E0] rounded-2xl p-6 sm:p-8 space-y-5">
               <div className="flex items-start sm:items-center gap-3.5">
                 <div className="w-10 h-10 rounded-xl bg-[#D9381E]/10 text-[#D9381E] flex items-center justify-center shrink-0">
@@ -200,7 +890,6 @@ export default function QuizActive({
                 </div>
               </div>
 
-              {/* Animated progress sweep */}
               <div className="w-full h-1.5 bg-[#F0EEE9] rounded-full overflow-hidden">
                 <motion.div
                   className="h-full bg-[#D9381E]"
@@ -210,7 +899,6 @@ export default function QuizActive({
                 />
               </div>
 
-              {/* Skeleton Metrics mirroring QuizResults */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
                 {[0, 1, 2, 3].map((idx) => (
                   <div
@@ -224,7 +912,6 @@ export default function QuizActive({
               </div>
             </div>
 
-            {/* Skeleton Answer Review Cards */}
             <div className="space-y-3">
               {[0, 1].map((cardIdx) => (
                 <div
@@ -258,11 +945,9 @@ export default function QuizActive({
             transition={{ duration: 0.2 }}
             className="space-y-5 sm:space-y-6"
           >
-            {/* Top Status Strip: Fully Responsive for Mobile & Desktop */}
+            {/* Top Status Strip */}
             <div className="bg-white border border-[#E7E5E0] rounded-2xl p-4 sm:p-5 space-y-3.5">
-              {/* Row 1: Timer + Desktop Tally + Finish Button */}
               <div className="flex items-center justify-between gap-2">
-                {/* Timer */}
                 <div className="flex items-center gap-2 shrink-0">
                   <Clock
                     className={`w-4 h-4 sm:w-5 sm:h-5 ${
@@ -278,22 +963,24 @@ export default function QuizActive({
                   </span>
                 </div>
 
-                {/* Desktop Tally (inline on sm+) */}
                 <div className="hidden sm:flex items-center gap-3 text-sm font-medium text-[#52525B] tabular-nums">
                   <span className="text-[#64748B]">{session.answers.length} Dijawab</span>
-                  <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+                  <span aria-hidden="true" className="text-[#CBD5E1]">
+                    ·
+                  </span>
                   <span className="inline-flex items-center gap-1 text-[#059669]">
                     <CheckCircle2 className="w-4 h-4" />
                     <span>{correctCount} Benar</span>
                   </span>
-                  <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+                  <span aria-hidden="true" className="text-[#CBD5E1]">
+                    ·
+                  </span>
                   <span className="inline-flex items-center gap-1 text-[#DC2626]">
                     <XCircle className="w-4 h-4" />
                     <span>{wrongCount} Salah</span>
                   </span>
                 </div>
 
-                {/* Finish Early Button */}
                 {!confirmEnd ? (
                   <button
                     type="button"
@@ -323,7 +1010,6 @@ export default function QuizActive({
                 )}
               </div>
 
-              {/* Time Progress Bar */}
               <div
                 role="progressbar"
                 aria-valuenow={Math.round(progressPercent)}
@@ -340,7 +1026,6 @@ export default function QuizActive({
                 />
               </div>
 
-              {/* Mobile Tally Bar (dedicated clean 3-column grid so Benar/Salah never crowds on small phones) */}
               <div className="grid grid-cols-3 gap-2 pt-1 sm:hidden border-t border-[#F0EEE9] text-xs font-medium tabular-nums">
                 <div className="flex items-center justify-center gap-1 py-1 text-[#52525B]">
                   <span>Dijawab:</span>
@@ -357,147 +1042,16 @@ export default function QuizActive({
               </div>
             </div>
 
-            {/* Main Question Card */}
+            {/* Interactive Question Card */}
             <AnimatePresence mode="wait">
-              <motion.div
+              <QuestionStage
                 key={currentQuestion.id}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                className="bg-white border border-[#E7E5E0] rounded-2xl p-5 sm:p-8 space-y-6 sm:space-y-7"
-              >
-                {/* Question Header Metadata */}
-                <div className="flex items-center justify-between gap-3 border-b border-[#F0EEE9] pb-3.5">
-                  <p className="text-xs sm:text-sm font-medium text-[#64748B] tabular-nums min-w-0 leading-snug">
-                    Soal #{session.answers.length + 1} · {currentQuestion.questionLabel}
-                  </p>
-                  {speechSupported && (
-                    <button
-                      type="button"
-                      onClick={() => speakJapanese(currentQuestion.speakText)}
-                      aria-label="Dengarkan pelafalan soal"
-                      className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-medium text-[#18181B] bg-[#FAF9F6] hover:bg-[#F0EEE9] border border-[#E7E5E0] rounded-lg transition-colors cursor-pointer shrink-0"
-                    >
-                      <Volume2 className="w-3.5 h-3.5 text-[#D9381E]" />
-                      <span>Suara</span>
-                    </button>
-                  )}
-                </div>
-
-                {/* Prompt Area */}
-                <div className="py-2 sm:py-5 text-center space-y-2.5">
-                  <p className="text-xs sm:text-sm text-[#64748B] px-1">
-                    {currentQuestion.instruction}
-                  </p>
-                  <div
-                    className={`font-jp font-bold text-[#18181B] select-none leading-tight break-words ${
-                      currentQuestion.questionType === 'char'
-                        ? 'text-6xl sm:text-8xl py-2'
-                        : isLongPrompt
-                          ? 'text-2xl sm:text-4xl py-2'
-                          : 'text-4xl sm:text-6xl py-2'
-                    }`}
-                  >
-                    {currentQuestion.prompt}
-                  </div>
-                  {currentQuestion.promptSub && (
-                    <p className="text-xs sm:text-sm font-medium text-[#52525B]">
-                      {currentQuestion.promptSub}
-                    </p>
-                  )}
-                </div>
-
-                {/* 4 Multiple Choice Options */}
-                <div
-                  className={`grid gap-2.5 sm:gap-3 ${
-                    isShortOptions ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'
-                  }`}
-                >
-                  {currentQuestion.options.map((option, idx) => {
-                    const isSelected = selectedOption === option;
-                    const isCorrectOption = option === currentQuestion.correctAnswer;
-
-                    let stateStyle =
-                      'bg-[#FAF9F6] text-[#18181B] border-[#E7E5E0] hover:border-[#18181B] hover:bg-[#F4F2ED]';
-
-                    if (isLocked) {
-                      if (isCorrectOption) {
-                        stateStyle = 'bg-[#ECFDF5] text-[#065F46] border-[#059669]';
-                      } else if (isSelected && !isCorrectOption) {
-                        stateStyle = 'bg-[#FEF2F2] text-[#991B1B] border-[#DC2626]';
-                      } else {
-                        stateStyle = 'bg-[#FAF9F6] text-[#94A3B8] border-[#E7E5E0] opacity-60';
-                      }
-                    }
-
-                    return (
-                      <button
-                        key={`${currentQuestion.id}-opt-${idx}`}
-                        type="button"
-                        disabled={isLocked}
-                        onClick={() => handleSelectOption(option)}
-                        className={`relative min-h-[56px] sm:min-h-[68px] p-3 sm:p-4 rounded-xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9381E] ${stateStyle}`}
-                      >
-                        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                          <span className="w-6 h-6 rounded-md bg-white border border-[#E7E5E0] text-xs font-semibold text-[#64748B] flex items-center justify-center shrink-0 tabular-nums">
-                            {idx + 1}
-                          </span>
-                          <span
-                            className={`font-semibold leading-snug break-words min-w-0 ${
-                              currentQuestion.questionType === 'char' && option.length <= 3
-                                ? 'font-jp text-lg sm:text-2xl'
-                                : 'text-sm sm:text-base'
-                            }`}
-                          >
-                            {option}
-                          </span>
-                        </div>
-
-                        {isLocked && isCorrectOption && (
-                          <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" />
-                        )}
-                        {isLocked && isSelected && !isCorrectOption && (
-                          <XCircle className="w-4 h-4 text-[#DC2626] shrink-0" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Responsive Explicit Feedback Bar (Benar / Salah) */}
-                <div className="min-h-[36px] flex items-center justify-center">
-                  {isLocked && selectedOption && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.15 }}
-                      className={`w-full px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-center gap-2 text-center ${
-                        selectedOption === currentQuestion.correctAnswer
-                          ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
-                          : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
-                      }`}
-                    >
-                      {selectedOption === currentQuestion.correctAnswer ? (
-                        <>
-                          <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          <span>Jawaban Benar!</span>
-                        </>
-                      ) : (
-                        <>
-                          <XCircle className="w-4 h-4 shrink-0" />
-                          <span>
-                            Kurang tepat · Kunci jawaban:{' '}
-                            <strong className="font-semibold">
-                              {currentQuestion.correctAnswer}
-                            </strong>
-                          </span>
-                        </>
-                      )}
-                    </motion.div>
-                  )}
-                </div>
-              </motion.div>
+                question={currentQuestion}
+                questionNumber={session.answers.length + 1}
+                speechSupported={speechSupported}
+                onRecordAnswer={handleRecordAnswer}
+                onNextQuestion={handleNextQuestion}
+              />
             </AnimatePresence>
           </motion.div>
         )}

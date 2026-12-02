@@ -17,14 +17,32 @@ import { getKanaStrokes, getStrokeStartPoint } from '@/lib/kana-strokes';
 
 interface KanaStrokeAnimatorProps {
   char: string;
-  script: KanaScript;
+  script?: KanaScript;
+  strokes?: string[];
+  viewBox?: string;
 }
 
 type AnimatorMode = 'animate' | 'trace';
 
-export default function KanaStrokeAnimator({ char, script }: KanaStrokeAnimatorProps) {
-  const strokes = useMemo(() => getKanaStrokes(char, script), [char, script]);
+export default function KanaStrokeAnimator({
+  char,
+  script = 'hiragana',
+  strokes: customStrokes,
+  viewBox = '0 0 100 100',
+}: KanaStrokeAnimatorProps) {
+  const strokes = useMemo(
+    () => (customStrokes && customStrokes.length > 0 ? customStrokes : getKanaStrokes(char, script)),
+    [char, customStrokes, script]
+  );
   const totalStrokes = strokes.length;
+  const isKanjiBox = viewBox === '0 0 109 109';
+  const boxSize = isKanjiBox ? 109 : 100;
+  const center = boxSize / 2;
+  const guideStrokeWidth = isKanjiBox ? 4.2 : 6.5;
+  const dotRadius = isKanjiBox ? 3.8 : 4.5;
+  const traceDotRadius = isKanjiBox ? 3.5 : 4.2;
+  const dotFontSize = isKanjiBox ? 4.4 : 5.2;
+  const traceFontSize = isKanjiBox ? 4.2 : 5;
 
   const [mode, setMode] = useState<AnimatorMode>('animate');
   const [isPlaying, setIsPlaying] = useState(true);
@@ -104,7 +122,7 @@ export default function KanaStrokeAnimator({ char, script }: KanaStrokeAnimatorP
     ctx.moveTo(x, y);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.lineWidth = 20;
+    ctx.lineWidth = isKanjiBox ? 16 : 20;
     ctx.strokeStyle = '#18181B';
   };
 
@@ -187,25 +205,25 @@ export default function KanaStrokeAnimator({ char, script }: KanaStrokeAnimatorP
       {/* Genkouyoushi Practice Square */}
       <div className="relative w-full max-w-[230px] sm:max-w-[250px] mx-auto aspect-square rounded-2xl bg-[#FAF9F6] border border-[#E7E5E0] overflow-hidden select-none">
         <svg
-          viewBox="0 0 100 100"
+          viewBox={viewBox}
           className="w-full h-full block"
           aria-label={`Panduan urutan menulis ${char}`}
         >
           {/* 4-quadrant calligraphy guide lines */}
           <line
-            x1="50"
+            x1={center}
             y1="4"
-            x2="50"
-            y2="96"
+            x2={center}
+            y2={boxSize - 4}
             stroke="#E2DFD7"
             strokeWidth="0.7"
             strokeDasharray="2.5 2.5"
           />
           <line
             x1="4"
-            y1="50"
-            x2="96"
-            y2="50"
+            y1={center}
+            x2={boxSize - 4}
+            y2={center}
             stroke="#E2DFD7"
             strokeWidth="0.7"
             strokeDasharray="2.5 2.5"
@@ -218,7 +236,7 @@ export default function KanaStrokeAnimator({ char, script }: KanaStrokeAnimatorP
               d={d}
               fill="none"
               stroke={mode === 'trace' ? '#D6D3CB' : '#E5E2DA'}
-              strokeWidth="6.5"
+              strokeWidth={guideStrokeWidth}
               strokeLinecap="round"
               strokeLinejoin="round"
             />
@@ -231,12 +249,12 @@ export default function KanaStrokeAnimator({ char, script }: KanaStrokeAnimatorP
               if (!startPt) return null;
               return (
                 <g key={`trace-hint-${idx}`} opacity={0.75}>
-                  <circle cx={startPt.x} cy={startPt.y} r="4.2" fill="#94A3B8" />
+                  <circle cx={startPt.x} cy={startPt.y} r={traceDotRadius} fill="#94A3B8" />
                   <text
                     x={startPt.x}
-                    y={startPt.y + 1.7}
+                    y={startPt.y + 1.5}
                     textAnchor="middle"
-                    fontSize="5"
+                    fontSize={traceFontSize}
                     fontWeight="700"
                     fill="#FFFFFF"
                   >
@@ -259,7 +277,7 @@ export default function KanaStrokeAnimator({ char, script }: KanaStrokeAnimatorP
                     d={d}
                     fill="none"
                     stroke={isCurrent ? '#D9381E' : '#18181B'}
-                    strokeWidth="6.5"
+                    strokeWidth={guideStrokeWidth}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     initial={isCurrent ? { pathLength: 0 } : { pathLength: 1 }}
@@ -274,14 +292,14 @@ export default function KanaStrokeAnimator({ char, script }: KanaStrokeAnimatorP
                       <circle
                         cx={startPt.x}
                         cy={startPt.y}
-                        r="4.5"
+                        r={dotRadius}
                         fill={isCurrent ? '#D9381E' : '#52525B'}
                       />
                       <text
                         x={startPt.x}
-                        y={startPt.y + 1.8}
+                        y={startPt.y + 1.6}
                         textAnchor="middle"
-                        fontSize="5.2"
+                        fontSize={dotFontSize}
                         fontWeight="700"
                         fill="#FFFFFF"
                       >

@@ -1,0 +1,266 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Non-PII learning statistics and quiz configuration preferences owned by a verified user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name shown in the account menu.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "totalSessions": {
+          "type": "integer",
+          "description": "Lifetime completed practice sessions."
+        },
+        "totalAnswered": {
+          "type": "integer",
+          "description": "Lifetime answered questions across modules."
+        },
+        "totalCorrect": {
+          "type": "integer",
+          "description": "Lifetime correct answers."
+        },
+        "bestScore": {
+          "type": "integer",
+          "description": "Highest percentage score achieved (0-100)."
+        },
+        "lastPracticedAt": {
+          "type": "integer",
+          "description": "Epoch milliseconds of the last completed practice session."
+        },
+        "preferredModule": {
+          "type": "string",
+          "description": "Default learning module selected by the user.",
+          "enum": ["kana", "n5_vocab", "n5_kanji", "n5_bunpou"]
+        },
+        "preferredDuration": {
+          "type": "integer",
+          "description": "Preferred quiz duration in minutes.",
+          "enum": [1, 5, 10, 20, 30]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "totalSessions",
+        "totalAnswered",
+        "totalCorrect",
+        "bestScore",
+        "lastPracticedAt",
+        "preferredModule",
+        "preferredDuration",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Strictly isolated PII document containing verified email metadata.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address isolated in private subcollection.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "QuizSessionRecord": {
+      "title": "QuizSessionRecord",
+      "description": "Completed Kana or JLPT N5 timed quiz session with bounded answer review log.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Session identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "module": {
+          "type": "string",
+          "description": "Curriculum module practiced.",
+          "enum": ["kana", "n5_vocab", "n5_kanji", "n5_bunpou"]
+        },
+        "script": {
+          "type": "string",
+          "description": "Script mode practiced.",
+          "enum": ["hiragana", "katakana", "mixed", "n5"]
+        },
+        "category": {
+          "type": "string",
+          "description": "Category filter applied during the session.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "questionType": {
+          "type": "string",
+          "description": "Question format filter.",
+          "enum": ["all", "char", "word", "sentence", "vocab", "kanji", "bunpou"]
+        },
+        "durationMinutes": {
+          "type": "integer",
+          "description": "Selected timer duration in minutes.",
+          "enum": [1, 5, 10, 20, 30]
+        },
+        "startedAt": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the session started."
+        },
+        "finishedAt": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the session finished."
+        },
+        "durationSecondsUsed": {
+          "type": "integer",
+          "description": "Elapsed seconds spent in the session."
+        },
+        "totalQuestions": {
+          "type": "integer",
+          "description": "Number of answered questions."
+        },
+        "correctCount": {
+          "type": "integer",
+          "description": "Number of correct answers."
+        },
+        "wrongCount": {
+          "type": "integer",
+          "description": "Number of incorrect answers."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Percentage score (0-100)."
+        },
+        "answers": {
+          "type": "array",
+          "description": "Bounded native list of answered items (max 100) for answer key review."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when saved to Firestore."
+        }
+      },
+      "required": [
+        "uid",
+        "sessionId",
+        "module",
+        "script",
+        "category",
+        "questionType",
+        "durationMinutes",
+        "startedAt",
+        "finishedAt",
+        "durationSecondsUsed",
+        "totalQuestions",
+        "correctCount",
+        "wrongCount",
+        "score",
+        "answers",
+        "createdAt"
+      ]
+    },
+    "N5ProgressBucket": {
+      "title": "N5ProgressBucket",
+      "description": "Cost-efficient progress bucket tracking mastered JLPT N5 item IDs per module.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bucketId": {
+          "type": "string",
+          "description": "Module bucket identifier.",
+          "enum": ["vocab", "kanji", "bunpou"]
+        },
+        "masteredIds": {
+          "type": "array",
+          "description": "Bounded native list of mastered N5 item IDs (max 1000)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when progress bucket was updated."
+        }
+      },
+      "required": ["uid", "bucketId", "masteredIds", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Top-level user learning statistics and preferences."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": {
+        "$ref": "#/entities/UserPrivateInfo"
+      },
+      "description": "Split private subcollection (docId = 'info') isolating user PII such as email."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/QuizSessionRecord"
+      },
+      "description": "Completed Kana and JLPT N5 practice session records owned by the user."
+    },
+    "/users/{userId}/n5Progress/{bucketId}": {
+      "schema": {
+        "$ref": "#/entities/N5ProgressBucket"
+      },
+      "description": "JLPT N5 study mastery buckets ('vocab', 'kanji', 'bunpou') owned by the user."
+    }
+  }
+}

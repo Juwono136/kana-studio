@@ -1,22 +1,68 @@
 import { KanaCategory, KanaScript } from './kana-data';
 
-export type ScriptMode = KanaScript | 'mixed';
-export type CategoryFilter = KanaCategory | 'all';
-export type QuestionTypeFilter = 'all' | 'char' | 'word' | 'sentence';
+export type QuizModule = 'kana' | 'n5_vocab' | 'n5_kanji' | 'n5_bunpou';
+export type ScriptMode = KanaScript | 'mixed' | 'n5';
+export type CategoryFilter =
+  | KanaCategory
+  | 'all'
+  | 'kata_benda'
+  | 'kata_kerja'
+  | 'kata_sifat'
+  | 'waktu_angka'
+  | 'ungkapan'
+  | 'partikel'
+  | 'konjugasi'
+  | 'pola_kalimat'
+  | 'angka_waktu'
+  | 'alam_orang'
+  | 'aktivitas_sifat';
+
+export type QuestionTypeFilter =
+  | 'all'
+  | 'char'
+  | 'word'
+  | 'sentence'
+  | 'vocab'
+  | 'kanji'
+  | 'bunpou';
+
 export type QuizDurationMinutes = 1 | 5 | 10 | 20 | 30;
 
+export type ExerciseFormat =
+  | 'multiple_choice'
+  | 'match_pairs'
+  | 'word_selection'
+  | 'word_bank'
+  | 'fill_blank'
+  | 'complete_sentence'
+  | 'sentence_translation';
+
+export const ALL_EXERCISE_FORMATS: ExerciseFormat[] = [
+  'multiple_choice',
+  'match_pairs',
+  'word_selection',
+  'word_bank',
+  'fill_blank',
+  'complete_sentence',
+  'sentence_translation',
+];
+
 export interface QuizConfig {
+  module?: QuizModule;
   script: ScriptMode;
   category: CategoryFilter;
   questionType: QuestionTypeFilter;
   durationMinutes: QuizDurationMinutes;
+  selectedGrammarIds?: string[];
+  exerciseFormats?: ExerciseFormat[];
 }
 
 export interface QuizAnswerRecord {
   id: string;
-  questionType: 'char' | 'word' | 'sentence';
-  script: KanaScript | 'mixed';
-  category: KanaCategory;
+  exerciseFormat?: ExerciseFormat;
+  questionType: 'char' | 'word' | 'sentence' | 'vocab' | 'kanji' | 'bunpou';
+  script: KanaScript | 'mixed' | 'n5';
+  category: string;
   prompt: string;
   promptSub?: string;
   questionLabel: string;
@@ -57,11 +103,19 @@ export interface LifetimeStats {
   lastPracticedAt: number | null;
 }
 
+export interface N5ProgressState {
+  vocab: string[];
+  kanji: string[];
+  bunpou: string[];
+}
+
 export const DEFAULT_QUIZ_CONFIG: QuizConfig = {
+  module: 'kana',
   script: 'mixed',
   category: 'all',
   questionType: 'all',
   durationMinutes: 5,
+  exerciseFormats: ALL_EXERCISE_FORMATS,
 };
 
 export const DEFAULT_STATS: LifetimeStats = {
@@ -72,12 +126,21 @@ export const DEFAULT_STATS: LifetimeStats = {
   lastPracticedAt: null,
 };
 
+export const DEFAULT_N5_PROGRESS: N5ProgressState = {
+  vocab: [],
+  kanji: [],
+  bunpou: [],
+};
+
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
 // Hard safety cap per cookie to prevent HTTP 431 (Request Header Fields Too Large) on Vercel/CDNs
 const MAX_SINGLE_COOKIE_BYTES = 1200;
 
 const LS_ACTIVE_ANSWERS_KEY = 'ks_active_answers_v1';
 const LS_HISTORY_ANSWERS_KEY = 'ks_history_answers_v1';
+const LS_HISTORY_META_KEY = 'ks_history_meta_v1';
+const LS_N5_PROGRESS_KEY = 'ks_n5_progress_v1';
+const LS_GRAMMAR_TOPICS_KEY = 'ks_grammar_topics_v1';
 
 const LEGACY_PREFIXES = ['ks_cfg', 'ks_stats', 'ks_active', 'ks_hist'];
 
@@ -190,10 +253,10 @@ function cleanupAndMigrateLegacyCookies(): void {
   );
   if (!hasLegacyChunks) return;
 
-  // Migrate readable values into compact format before purging bloated cookies
   const oldCfg = readLegacyChunked<Partial<QuizConfig>>(cookies, 'ks_cfg');
   if (oldCfg && !readRawCookie('ks_cfg')) {
     saveQuizConfig({
+      module: oldCfg.module ?? 'kana',
       script: oldCfg.script ?? DEFAULT_QUIZ_CONFIG.script,
       category: oldCfg.category ?? DEFAULT_QUIZ_CONFIG.category,
       questionType: oldCfg.questionType ?? DEFAULT_QUIZ_CONFIG.questionType,
@@ -222,7 +285,6 @@ function cleanupAndMigrateLegacyCookies(): void {
     writeCompactHistory(oldHist);
   }
 
-  // Purge all legacy chunked keys
   for (const key of Object.keys(cookies)) {
     if (LEGACY_PREFIXES.some((prefix) => key.startsWith(`${prefix}_`))) {
       deleteRawCookie(key);
@@ -230,22 +292,87 @@ function cleanupAndMigrateLegacyCookies(): void {
   }
 }
 
+const FORMAT_TO_CODE: Record<ExerciseFormat, string> = {
+  multiple_choice: 'mc',
+  match_pairs: 'mp',
+  word_selection: 'ws',
+  word_bank: 'wb',
+  fill_blank: 'fb',
+  complete_sentence: 'cs',
+  sentence_translation: 'st',
+};
+
+const CODE_TO_FORMAT: Record<string, ExerciseFormat> = {
+  mc: 'multiple_choice',
+  mp: 'match_pairs',
+  ws: 'word_selection',
+  wb: 'word_bank',
+  fb: 'fill_blank',
+  cs: 'complete_sentence',
+  st: 'sentence_translation',
+};
+
+export function normalizeExerciseFormats(formats?: ExerciseFormat[]): ExerciseFormat[] {
+  if (!Array.isArray(formats) || formats.length === 0) {
+    return [...ALL_EXERCISE_FORMATS];
+  }
+  const valid = Array.from(
+    new Set(formats.filter((f): f is ExerciseFormat => f in FORMAT_TO_CODE))
+  );
+  return valid.length > 0 ? valid : [...ALL_EXERCISE_FORMATS];
+}
+
 // Compact serializers
+function serializeFormats(formats?: ExerciseFormat[]): string {
+  const norm = normalizeExerciseFormats(formats);
+  if (norm.length >= ALL_EXERCISE_FORMATS.length) return 'all';
+  return norm.map((f) => FORMAT_TO_CODE[f]).join(',');
+}
+
+function parseFormats(raw?: string): ExerciseFormat[] {
+  if (!raw || raw === 'all') return [...ALL_EXERCISE_FORMATS];
+  const parsed = raw
+    .split(',')
+    .map((code) => CODE_TO_FORMAT[code.trim()])
+    .filter((f): f is ExerciseFormat => Boolean(f));
+  return parsed.length > 0 ? Array.from(new Set(parsed)) : [...ALL_EXERCISE_FORMATS];
+}
+
 function serializeConfig(c: QuizConfig): string {
-  return `${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}`;
+  const mod = c.module ?? 'kana';
+  const fmt = serializeFormats(c.exerciseFormats);
+  return fmt === 'all'
+    ? `${mod}|${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}`
+    : `${mod}|${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}|${fmt}`;
 }
 
 function parseConfig(raw: string): QuizConfig | null {
   const parts = raw.split('|');
-  if (parts.length !== 4) return null;
-  const dur = Number.parseInt(parts[3], 10);
-  if (![1, 5, 10, 20, 30].includes(dur)) return null;
-  return {
-    script: (parts[0] as ScriptMode) || DEFAULT_QUIZ_CONFIG.script,
-    category: (parts[1] as CategoryFilter) || DEFAULT_QUIZ_CONFIG.category,
-    questionType: (parts[2] as QuestionTypeFilter) || DEFAULT_QUIZ_CONFIG.questionType,
-    durationMinutes: dur as QuizDurationMinutes,
-  };
+  if (parts.length === 4) {
+    const dur = Number.parseInt(parts[3], 10);
+    if (![1, 5, 10, 20, 30].includes(dur)) return null;
+    return {
+      module: 'kana',
+      script: (parts[0] as ScriptMode) || DEFAULT_QUIZ_CONFIG.script,
+      category: (parts[1] as CategoryFilter) || DEFAULT_QUIZ_CONFIG.category,
+      questionType: (parts[2] as QuestionTypeFilter) || DEFAULT_QUIZ_CONFIG.questionType,
+      durationMinutes: dur as QuizDurationMinutes,
+      exerciseFormats: [...ALL_EXERCISE_FORMATS],
+    };
+  }
+  if (parts.length === 5 || parts.length === 6) {
+    const dur = Number.parseInt(parts[4], 10);
+    if (![1, 5, 10, 20, 30].includes(dur)) return null;
+    return {
+      module: (parts[0] as QuizModule) || 'kana',
+      script: (parts[1] as ScriptMode) || DEFAULT_QUIZ_CONFIG.script,
+      category: (parts[2] as CategoryFilter) || DEFAULT_QUIZ_CONFIG.category,
+      questionType: (parts[3] as QuestionTypeFilter) || DEFAULT_QUIZ_CONFIG.questionType,
+      durationMinutes: dur as QuizDurationMinutes,
+      exerciseFormats: parseFormats(parts[5]),
+    };
+  }
+  return null;
 }
 
 interface CompactHistoryEntry {
@@ -260,9 +387,8 @@ interface CompactHistoryEntry {
   sc: number;
 }
 
-function writeCompactHistory(summaries: QuizSessionSummary[]): void {
-  const trimmed = summaries.slice(0, 6);
-  const compactList: CompactHistoryEntry[] = trimmed.map((s) => ({
+export function writeCompactHistory(summaries: QuizSessionSummary[]): void {
+  const toCompact = (s: QuizSessionSummary): CompactHistoryEntry => ({
     id: s.id,
     cfg: serializeConfig(s.config),
     st: s.startedAt,
@@ -272,12 +398,13 @@ function writeCompactHistory(summaries: QuizSessionSummary[]): void {
     cc: s.correctCount,
     wc: s.wrongCount,
     sc: s.score,
-  }));
+  });
 
-  // Guarantee cookie stays safely under MAX_SINGLE_COOKIE_BYTES
-  let sliceCount = compactList.length;
+  // HTTP cookie stays strictly <= 6 items (< 1.2KB) to prevent HTTP 431
+  const cookieList = summaries.slice(0, 6).map(toCompact);
+  let sliceCount = cookieList.length;
   while (sliceCount > 0) {
-    const candidate = JSON.stringify(compactList.slice(0, sliceCount));
+    const candidate = JSON.stringify(cookieList.slice(0, sliceCount));
     if (encodeURIComponent(candidate).length <= MAX_SINGLE_COOKIE_BYTES) {
       writeRawCookie('ks_hist', candidate);
       break;
@@ -288,13 +415,16 @@ function writeCompactHistory(summaries: QuizSessionSummary[]): void {
     deleteRawCookie('ks_hist');
   }
 
-  // Persist detailed answers map in web storage keyed by session id
+  // Web storage caches up to 200 compact summaries + 50 recent answer lists for fast local pagination
+  const metaList = summaries.slice(0, 200).map(toCompact);
+  safeWriteWebStorage(LS_HISTORY_META_KEY, metaList);
+
   const existingMap =
     safeReadWebStorage<Record<string, QuizAnswerRecord[]>>(LS_HISTORY_ANSWERS_KEY) ?? {};
   const nextMap: Record<string, QuizAnswerRecord[]> = {};
-  for (const s of trimmed.slice(0, sliceCount || trimmed.length)) {
+  for (const s of summaries.slice(0, 50)) {
     const ans = s.answers && s.answers.length > 0 ? s.answers : existingMap[s.id] ?? [];
-    nextMap[s.id] = ans.slice(0, 120);
+    nextMap[s.id] = ans.slice(0, 100);
   }
   safeWriteWebStorage(LS_HISTORY_ANSWERS_KEY, nextMap);
 }
@@ -302,13 +432,27 @@ function writeCompactHistory(summaries: QuizSessionSummary[]): void {
 export function loadQuizConfig(): QuizConfig {
   cleanupAndMigrateLegacyCookies();
   const raw = readRawCookie('ks_cfg');
-  if (!raw) return DEFAULT_QUIZ_CONFIG;
-  return parseConfig(raw) ?? DEFAULT_QUIZ_CONFIG;
+  const base = raw ? (parseConfig(raw) ?? DEFAULT_QUIZ_CONFIG) : DEFAULT_QUIZ_CONFIG;
+  const storedTopics = safeReadWebStorage<string[]>(LS_GRAMMAR_TOPICS_KEY);
+  const selectedGrammarIds = Array.isArray(storedTopics)
+    ? storedTopics.filter((id) => typeof id === 'string').slice(0, 60)
+    : undefined;
+  return selectedGrammarIds && selectedGrammarIds.length > 0
+    ? { ...base, selectedGrammarIds }
+    : base;
 }
 
 export function saveQuizConfig(config: QuizConfig): void {
   cleanupAndMigrateLegacyCookies();
   writeRawCookie('ks_cfg', serializeConfig(config));
+  if (Array.isArray(config.selectedGrammarIds) && config.selectedGrammarIds.length > 0) {
+    safeWriteWebStorage(
+      LS_GRAMMAR_TOPICS_KEY,
+      Array.from(new Set(config.selectedGrammarIds)).slice(0, 60)
+    );
+  } else {
+    safeRemoveWebStorage(LS_GRAMMAR_TOPICS_KEY);
+  }
 }
 
 export function loadLifetimeStats(): LifetimeStats {
@@ -353,14 +497,20 @@ export function loadActiveSession(): ActiveQuizSession | null {
     return null;
   }
 
-  const stored = safeReadWebStorage<{ id: string; answers: QuizAnswerRecord[] }>(
-    LS_ACTIVE_ANSWERS_KEY
-  );
+  const stored = safeReadWebStorage<{
+    id: string;
+    answers: QuizAnswerRecord[];
+    selectedGrammarIds?: string[];
+  }>(LS_ACTIVE_ANSWERS_KEY);
   const answers = stored && stored.id === id && Array.isArray(stored.answers) ? stored.answers : [];
+  const selectedGrammarIds =
+    stored && stored.id === id && Array.isArray(stored.selectedGrammarIds)
+      ? stored.selectedGrammarIds.slice(0, 60)
+      : undefined;
 
   return {
     id,
-    config,
+    config: selectedGrammarIds && selectedGrammarIds.length > 0 ? { ...config, selectedGrammarIds } : config,
     startedAt,
     endAt,
     answers,
@@ -369,14 +519,13 @@ export function loadActiveSession(): ActiveQuizSession | null {
 
 export function saveActiveSession(session: ActiveQuizSession): void {
   cleanupAndMigrateLegacyCookies();
-  // Store tiny active metadata in cookie (~90 bytes)
   const meta = `${session.id}~${serializeConfig(session.config)}~${session.startedAt}~${session.endAt}`;
   writeRawCookie('ks_active', meta);
 
-  // Store detailed answer records in localStorage so HTTP Cookie header stays tiny
   safeWriteWebStorage(LS_ACTIVE_ANSWERS_KEY, {
     id: session.id,
-    answers: session.answers.slice(-150),
+    answers: session.answers.slice(-100),
+    selectedGrammarIds: session.config.selectedGrammarIds?.slice(0, 60) ?? [],
   });
 }
 
@@ -387,16 +536,11 @@ export function clearActiveSession(): void {
 
 export function loadSessionHistory(): QuizSessionSummary[] {
   cleanupAndMigrateLegacyCookies();
-  const raw = readRawCookie('ks_hist');
-  if (!raw) return [];
+  const answersMap =
+    safeReadWebStorage<Record<string, QuizAnswerRecord[]>>(LS_HISTORY_ANSWERS_KEY) ?? {};
 
-  try {
-    const entries = JSON.parse(raw) as CompactHistoryEntry[];
-    if (!Array.isArray(entries)) return [];
-    const answersMap =
-      safeReadWebStorage<Record<string, QuizAnswerRecord[]>>(LS_HISTORY_ANSWERS_KEY) ?? {};
-
-    return entries.map((e) => ({
+  const hydrateEntries = (entries: CompactHistoryEntry[]): QuizSessionSummary[] =>
+    entries.map((e) => ({
       id: e.id,
       config: parseConfig(e.cfg) ?? DEFAULT_QUIZ_CONFIG,
       startedAt: e.st,
@@ -408,6 +552,19 @@ export function loadSessionHistory(): QuizSessionSummary[] {
       score: e.sc,
       answers: Array.isArray(answersMap[e.id]) ? answersMap[e.id] : [],
     }));
+
+  const storedMeta = safeReadWebStorage<CompactHistoryEntry[]>(LS_HISTORY_META_KEY);
+  if (Array.isArray(storedMeta) && storedMeta.length > 0) {
+    return hydrateEntries(storedMeta);
+  }
+
+  const raw = readRawCookie('ks_hist');
+  if (!raw) return [];
+
+  try {
+    const entries = JSON.parse(raw) as CompactHistoryEntry[];
+    if (!Array.isArray(entries)) return [];
+    return hydrateEntries(entries);
   } catch {
     return [];
   }
@@ -415,7 +572,7 @@ export function loadSessionHistory(): QuizSessionSummary[] {
 
 export function appendSessionToHistory(summary: QuizSessionSummary): QuizSessionSummary[] {
   const existing = loadSessionHistory();
-  const updated = [summary, ...existing].slice(0, 6);
+  const updated = [summary, ...existing.filter((s) => s.id !== summary.id)].slice(0, 200);
   writeCompactHistory(updated);
 
   const currentStats = loadLifetimeStats();
@@ -434,13 +591,29 @@ export function appendSessionToHistory(summary: QuizSessionSummary): QuizSession
   return updated;
 }
 
+export function loadLocalN5Progress(): N5ProgressState {
+  const stored = safeReadWebStorage<Partial<N5ProgressState>>(LS_N5_PROGRESS_KEY);
+  return {
+    vocab: Array.isArray(stored?.vocab) ? stored.vocab : [],
+    kanji: Array.isArray(stored?.kanji) ? stored.kanji : [],
+    bunpou: Array.isArray(stored?.bunpou) ? stored.bunpou : [],
+  };
+}
+
+export function saveLocalN5Progress(progress: N5ProgressState): void {
+  safeWriteWebStorage(LS_N5_PROGRESS_KEY, {
+    vocab: progress.vocab.slice(0, 1000),
+    kanji: progress.kanji.slice(0, 1000),
+    bunpou: progress.bunpou.slice(0, 1000),
+  });
+}
+
 export function clearAllCookieSessionData(): void {
   deleteRawCookie('ks_cfg');
   deleteRawCookie('ks_stats');
   deleteRawCookie('ks_active');
   deleteRawCookie('ks_hist');
 
-  // Also purge any legacy chunked cookies if present
   const cookies = getRawCookies();
   for (const key of Object.keys(cookies)) {
     if (LEGACY_PREFIXES.some((prefix) => key.startsWith(`${prefix}_`))) {
@@ -450,4 +623,7 @@ export function clearAllCookieSessionData(): void {
 
   safeRemoveWebStorage(LS_ACTIVE_ANSWERS_KEY);
   safeRemoveWebStorage(LS_HISTORY_ANSWERS_KEY);
+  safeRemoveWebStorage(LS_HISTORY_META_KEY);
+  safeRemoveWebStorage(LS_N5_PROGRESS_KEY);
+  safeRemoveWebStorage(LS_GRAMMAR_TOPICS_KEY);
 }

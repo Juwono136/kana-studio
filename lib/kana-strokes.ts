@@ -557,7 +557,7 @@ export function getKanaStrokes(char: string, script: KanaScript): StrokeList {
 }
 
 export function getStrokeStartPoint(pathD: string): { x: number; y: number } | null {
-  const match = pathD.match(/^M\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/i);
+  const match = pathD.match(/^[mM]\s*(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)/);
   if (!match) return null;
   return { x: Number(match[1]), y: Number(match[2]) };
 }

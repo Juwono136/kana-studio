@@ -1,0 +1,265 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    function parentUserExistsAfter(userId) {
+      return existsAfter(/databases/$(database)/documents/users/$(userId)) &&
+        getAfter(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.uid is string && data.uid == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.totalSessions is int && data.totalSessions >= 0 && data.totalSessions <= 100000 &&
+        data.totalAnswered is int && data.totalAnswered >= 0 && data.totalAnswered <= 10000000 &&
+        data.totalCorrect is int && data.totalCorrect >= 0 && data.totalCorrect <= data.totalAnswered &&
+        data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 100 &&
+        data.lastPracticedAt is int && data.lastPracticedAt >= 0 &&
+        data.preferredModule is string && data.preferredModule.size() <= 20 &&
+          data.preferredModule in ['kana', 'n5_vocab', 'n5_kanji', 'n5_bunpou'] &&
+        data.preferredDuration is int && data.preferredDuration in [1, 5, 10, 20, 30] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.uid is string && data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAnswerItem(item) {
+      return item is map &&
+        item.keys().hasAll(['id', 'prompt', 'selectedAnswer', 'correctAnswer', 'isCorrect']) &&
+        item.id is string && item.id.size() >= 1 && item.id.size() <= 80 &&
+        item.prompt is string && item.prompt.size() >= 1 && item.prompt.size() <= 300 &&
+        item.selectedAnswer is string && item.selectedAnswer.size() >= 1 && item.selectedAnswer.size() <= 300 &&
+        item.correctAnswer is string && item.correctAnswer.size() >= 1 && item.correctAnswer.size() <= 300 &&
+        item.isCorrect is bool;
+    }
+
+    function isValidQuizSession(data, userId, sessionId) {
+      return data.uid is string && data.uid == userId &&
+        data.sessionId is string && data.sessionId == sessionId &&
+        data.module is string && data.module.size() <= 20 &&
+          data.module in ['kana', 'n5_vocab', 'n5_kanji', 'n5_bunpou'] &&
+        data.script is string && data.script.size() <= 20 &&
+          data.script in ['hiragana', 'katakana', 'mixed', 'n5'] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        data.questionType is string && data.questionType.size() <= 20 &&
+          data.questionType in ['all', 'char', 'word', 'sentence', 'vocab', 'kanji', 'bunpou'] &&
+        data.durationMinutes is int && data.durationMinutes in [1, 5, 10, 20, 30] &&
+        data.startedAt is int && data.startedAt > 0 &&
+        data.finishedAt is int && data.finishedAt >= data.startedAt &&
+        data.durationSecondsUsed is int && data.durationSecondsUsed >= 0 && data.durationSecondsUsed <= 1800 &&
+        data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 500 &&
+        data.correctCount is int && data.correctCount >= 0 && data.correctCount <= data.totalQuestions &&
+        data.wrongCount is int && data.wrongCount >= 0 && data.wrongCount <= data.totalQuestions &&
+        (data.correctCount + data.wrongCount) == data.totalQuestions &&
+        data.score is int && data.score >= 0 && data.score <= 100 &&
+        data.answers is list && data.answers.size() <= 100 &&
+        (data.answers.size() == 0 || isValidAnswerItem(data.answers[0])) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidN5ProgressBucket(data, userId, bucketId) {
+      return data.uid is string && data.uid == userId &&
+        data.bucketId is string && data.bucketId == bucketId &&
+        bucketId in ['vocab', 'kanji', 'bunpou'] &&
+        data.masteredIds is list && data.masteredIds.size() <= 1000 &&
+        (
+          data.masteredIds.size() == 0 ||
+          (data.masteredIds[0] is string && data.masteredIds[0].size() >= 1 && data.masteredIds[0].size() <= 64)
+        ) &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId} — Non-PII User Profile, Stats & Preferences
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll([
+          'uid', 'displayName', 'totalSessions', 'totalAnswered', 'totalCorrect',
+          'bestScore', 'lastPracticedAt', 'preferredModule', 'preferredDuration',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'uid', 'displayName', 'totalSessions', 'totalAnswered', 'totalCorrect',
+          'bestScore', 'lastPracticedAt', 'preferredModule', 'preferredDuration',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Record stats & preferences update
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'totalSessions', 'totalAnswered', 'totalCorrect',
+            'bestScore', 'lastPracticedAt', 'preferredModule', 'preferredDuration',
+            'updatedAt'
+          ]) ||
+          // Action 2: Reset learning statistics
+          (
+            incoming().totalSessions == 0 &&
+            incoming().totalAnswered == 0 &&
+            incoming().totalCorrect == 0 &&
+            incoming().bestScore == 0 &&
+            incoming().lastPracticedAt == 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'totalSessions', 'totalAnswered', 'totalCorrect',
+              'bestScore', 'lastPracticedAt', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/private/{docId} — Strictly Isolated PII (docId == 'info')
+      // -----------------------------------------------------------------------
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'info' && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'info' &&
+          incoming().keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt']) &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExistsAfter(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'info' &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']) &&
+          parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(docId) && docId == 'info' && isVerifiedOwner(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/sessions/{sessionId} — Completed Practice Sessions
+      // -----------------------------------------------------------------------
+      match /sessions/{sessionId} {
+        allow get: if isValidId(userId) && isValidId(sessionId) && isOwner(userId) && parentUserExists(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().uid == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sessionId) &&
+          incoming().keys().hasAll([
+            'uid', 'sessionId', 'module', 'script', 'category', 'questionType',
+            'durationMinutes', 'startedAt', 'finishedAt', 'durationSecondsUsed',
+            'totalQuestions', 'correctCount', 'wrongCount', 'score', 'answers', 'createdAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'uid', 'sessionId', 'module', 'script', 'category', 'questionType',
+            'durationMinutes', 'startedAt', 'finishedAt', 'durationSecondsUsed',
+            'totalQuestions', 'correctCount', 'wrongCount', 'score', 'answers', 'createdAt'
+          ]) &&
+          isValidQuizSession(incoming(), userId, sessionId) &&
+          incoming().createdAt == request.time &&
+          parentUserExistsAfter(userId);
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(sessionId) && isVerifiedOwner(userId) && parentUserExists(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/n5Progress/{bucketId} — JLPT N5 Mastery Buckets
+      // -----------------------------------------------------------------------
+      match /n5Progress/{bucketId} {
+        allow get: if isValidId(userId) && isValidId(bucketId) && isOwner(userId) && parentUserExists(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().uid == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(bucketId) &&
+          incoming().keys().hasAll(['uid', 'bucketId', 'masteredIds', 'updatedAt']) &&
+          incoming().keys().hasOnly(['uid', 'bucketId', 'masteredIds', 'updatedAt']) &&
+          isValidN5ProgressBucket(incoming(), userId, bucketId) &&
+          incoming().updatedAt == request.time &&
+          parentUserExistsAfter(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(bucketId) &&
+          isValidN5ProgressBucket(incoming(), userId, bucketId) &&
+          incoming().uid == existing().uid &&
+          incoming().bucketId == existing().bucketId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['masteredIds', 'updatedAt']) &&
+          parentUserExistsAfter(userId);
+
+        allow delete: if isValidId(userId) && isValidId(bucketId) && isVerifiedOwner(userId) && parentUserExists(userId);
+      }
+    }
+  }
+}

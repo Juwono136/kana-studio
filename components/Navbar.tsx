@@ -1,27 +1,43 @@
 'use client';
 
 import React from 'react';
-import { BookOpen, History, Home, Play, Target } from 'lucide-react';
+import { User } from 'firebase/auth';
+import {
+  BookOpen,
+  Cloud,
+  GraduationCap,
+  History,
+  Home,
+  LogIn,
+  Play,
+  Target,
+  User as UserIcon,
+} from 'lucide-react';
 
-export type AppView = 'home' | 'setup' | 'quiz' | 'results' | 'chart' | 'history';
+export type AppView = 'home' | 'setup' | 'quiz' | 'results' | 'chart' | 'n5' | 'history';
 
 interface NavbarProps {
   currentView: AppView;
   onNavigate: (view: AppView) => void;
   hasActiveSession: boolean;
+  user: User | null;
+  onOpenAuth: () => void;
 }
 
 export default function Navbar({
   currentView,
   onNavigate,
   hasActiveSession,
+  user,
+  onOpenAuth,
 }: NavbarProps) {
   const isQuizActive = currentView === 'quiz';
 
   const navItems: { id: AppView; label: string; mobileLabel: string; icon: React.ReactNode }[] = [
     { id: 'home', label: 'Beranda', mobileLabel: 'Beranda', icon: <Home className="w-5 h-5" /> },
     { id: 'setup', label: 'Latihan', mobileLabel: 'Latihan', icon: <Target className="w-5 h-5" /> },
-    { id: 'chart', label: 'Daftar Huruf', mobileLabel: 'Huruf', icon: <BookOpen className="w-5 h-5" /> },
+    { id: 'chart', label: 'Huruf Kana', mobileLabel: 'Huruf Kana', icon: <BookOpen className="w-5 h-5" /> },
+    { id: 'n5', label: 'JLPT N5', mobileLabel: 'N5', icon: <GraduationCap className="w-5 h-5" /> },
     { id: 'history', label: 'Riwayat', mobileLabel: 'Riwayat', icon: <History className="w-5 h-5" /> },
   ];
 
@@ -30,12 +46,15 @@ export default function Navbar({
     return currentView === id;
   };
 
+  const userShortName =
+    user?.displayName?.split(' ')[0] || user?.email?.split('@')[0] || 'Akun';
+
   return (
     <>
       {/* Desktop & Mobile Top Bar */}
       <header className="sticky top-0 z-30 bg-[#FAF9F6]/90 backdrop-blur-md border-b border-[#E7E5E0]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Brand wordmark (single text element) */}
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-4 sm:gap-6">
+          {/* Zone 1: Brand wordmark */}
           <button
             type="button"
             onClick={() => onNavigate('home')}
@@ -44,10 +63,10 @@ export default function Navbar({
             Kana Studio
           </button>
 
-          {/* Zone 2: Desktop Navigation Links (4 concise single-line links) */}
+          {/* Zone 2: Desktop Navigation Links */}
           <nav
             aria-label="Navigasi utama"
-            className="hidden md:flex items-center gap-7 text-sm font-medium"
+            className="hidden md:flex items-center gap-6 text-sm font-medium"
           >
             {navItems.map((item) => {
               const active = isNavActive(item.id);
@@ -74,8 +93,33 @@ export default function Navbar({
             })}
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Auth Status + Primary Action */}
+          <div className="flex items-center gap-2 shrink-0">
+            {!isQuizActive && (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                aria-label={user ? `Akun ${userShortName}` : 'Masuk atau sinkronisasi cloud'}
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#18181B] bg-white hover:bg-[#F4F2ED] border border-[#E7E5E0] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {user ? (
+                  <>
+                    {user.emailVerified ? (
+                      <Cloud className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                    ) : (
+                      <UserIcon className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+                    )}
+                    <span className="max-w-[78px] sm:max-w-[110px] truncate">{userShortName}</span>
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+                    <span className="hidden xs:inline sm:inline">Masuk</span>
+                  </>
+                )}
+              </button>
+            )}
+
             {isQuizActive ? (
               <span className="text-xs sm:text-sm font-medium text-[#64748B] whitespace-nowrap shrink-0">
                 Sesi Latihan Berlangsung
@@ -84,23 +128,23 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={() => onNavigate(hasActiveSession ? 'quiz' : 'setup')}
-                className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#D9381E] hover:bg-[#B92B14] active:scale-[0.98] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9381E] focus-visible:ring-offset-2"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#D9381E] hover:bg-[#B92B14] active:scale-[0.98] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9381E] focus-visible:ring-offset-2"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span>{hasActiveSession ? 'Lanjut Latihan' : 'Mulai Latihan'}</span>
+                <span>{hasActiveSession ? 'Lanjut' : 'Mulai Latihan'}</span>
               </button>
             )}
           </div>
         </div>
       </header>
 
-      {/* Mobile Fixed Bottom Tab Bar (hidden during active quiz for thumb ergonomics) */}
+      {/* Mobile Fixed Bottom Tab Bar */}
       {!isQuizActive && (
         <nav
           aria-label="Navigasi seluler"
           className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E7E5E0] pb-safe"
         >
-          <div className="grid grid-cols-4 items-center h-16">
+          <div className="grid grid-cols-5 items-center h-16">
             {navItems.map((item) => {
               const active = isNavActive(item.id);
               return (
@@ -115,7 +159,7 @@ export default function Navbar({
                   <span className={active ? 'scale-105 transition-transform' : ''}>
                     {item.icon}
                   </span>
-                  <span className="text-[11px] font-medium tracking-tight leading-none whitespace-nowrap">
+                  <span className="text-[10px] sm:text-[11px] font-medium tracking-tight leading-none whitespace-nowrap">
                     {item.mobileLabel}
                   </span>
                 </button>

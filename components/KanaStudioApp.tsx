@@ -2,30 +2,60 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import {
   ActiveQuizSession,
+  CategoryFilter,
+  DEFAULT_N5_PROGRESS,
   DEFAULT_QUIZ_CONFIG,
   DEFAULT_STATS,
   LifetimeStats,
+  N5ProgressState,
   QuizConfig,
+  QuizModule,
   QuizSessionSummary,
   appendSessionToHistory,
   clearActiveSession,
   clearAllCookieSessionData,
   loadActiveSession,
   loadLifetimeStats,
+  loadLocalN5Progress,
   loadQuizConfig,
   loadSessionHistory,
+  normalizeExerciseFormats,
   saveActiveSession,
+  saveLifetimeStats,
+  saveLocalN5Progress,
   saveQuizConfig,
+  writeCompactHistory,
 } from '@/lib/cookie-session';
+import {
+  clearAuthSession,
+  evaluateAuthSession,
+  recordAuthSession,
+} from '@/lib/auth-session';
+import { auth, isQuotaExceededError } from '@/lib/firebase';
+import {
+  N5BucketId,
+  fetchMoreCloudHistory,
+  hydrateAndMigrateUserData,
+  resetCloudHistoryAndStats,
+  saveCompletedSessionToCloud,
+  saveN5ProgressBucketToCloud,
+} from '@/lib/firestore-service';
+import { CATEGORY_LABELS } from '@/lib/kana-data';
 import Navbar, { AppView } from './Navbar';
 import HeroSection from './HeroSection';
 import QuizSetup from './QuizSetup';
 import QuizActive from './QuizActive';
 import QuizResults from './QuizResults';
 import KanaChart from './KanaChart';
+import JlptN5Hub from './JlptN5Hub';
 import HistoryView from './HistoryView';
+import AuthModal from './AuthModal';
+import FirebaseErrorBoundary from './FirebaseErrorBoundary';
+import { CloudSyncBanner } from './LoadingSkeleton';
 
 function finalizeSession(active: ActiveQuizSession): QuizSessionSummary {
   const now = Date.now();
@@ -53,22 +83,115 @@ function finalizeSession(active: ActiveQuizSession): QuizSessionSummary {
   };
 }
 
-export default function KanaStudioApp() {
+const VALID_N5_VOCAB_CATS = new Set([
+  'all',
+  'kata_benda',
+  'kata_kerja',
+  'kata_sifat',
+  'waktu_angka',
+  'ungkapan',
+]);
+const VALID_N5_KANJI_CATS = new Set([
+  'all',
+  'angka_waktu',
+  'alam_orang',
+  'aktivitas_sifat',
+]);
+const VALID_N5_BUNPOU_CATS = new Set([
+  'all',
+  'partikel',
+  'konjugasi',
+  'pola_kalimat',
+  'custom_topics',
+]);
+
+function normalizeQuizConfig(cfg: QuizConfig): QuizConfig {
+  const mod: QuizModule =
+    cfg.module === 'n5_vocab' || cfg.module === 'n5_kanji' || cfg.module === 'n5_bunpou'
+      ? cfg.module
+      : 'kana';
+
+  if (mod === 'kana') {
+    const validCategory = cfg.category in CATEGORY_LABELS ? cfg.category : 'all';
+    const validScript =
+      cfg.script === 'hiragana' || cfg.script === 'katakana' || cfg.script === 'mixed'
+        ? cfg.script
+        : 'mixed';
+    const validQType =
+      cfg.questionType === 'all' ||
+      cfg.questionType === 'char' ||
+      cfg.questionType === 'word' ||
+      cfg.questionType === 'sentence'
+        ? cfg.questionType
+        : 'all';
+
+    return {
+      module: 'kana',
+      script: validScript,
+      category: validCategory,
+      questionType: validQType,
+      durationMinutes: cfg.durationMinutes,
+      selectedGrammarIds: cfg.selectedGrammarIds,
+      exerciseFormats: normalizeExerciseFormats(cfg.exerciseFormats),
+    };
+  }
+
+  let validCat: CategoryFilter = 'all';
+  if (mod === 'n5_vocab' && VALID_N5_VOCAB_CATS.has(cfg.category)) {
+    validCat = cfg.category;
+  } else if (mod === 'n5_kanji' && VALID_N5_KANJI_CATS.has(cfg.category)) {
+    validCat = cfg.category;
+  } else if (mod === 'n5_bunpou' && VALID_N5_BUNPOU_CATS.has(cfg.category)) {
+    validCat = cfg.category;
+  }
+
+  const qTypeMap: Record<'n5_vocab' | 'n5_kanji' | 'n5_bunpou', QuizConfig['questionType']> = {
+    n5_vocab: 'vocab',
+    n5_kanji: 'kanji',
+    n5_bunpou: 'bunpou',
+  };
+
+  return {
+    module: mod,
+    script: 'n5',
+    category: validCat,
+    questionType: qTypeMap[mod],
+    durationMinutes: cfg.durationMinutes,
+    selectedGrammarIds:
+      Array.isArray(cfg.selectedGrammarIds) && cfg.selectedGrammarIds.length > 0
+        ? cfg.selectedGrammarIds
+        : undefined,
+    exerciseFormats: normalizeExerciseFormats(cfg.exerciseFormats),
+  };
+}
+
+function KanaStudioContent() {
   const [view, setView] = useState<AppView>('home');
   const [config, setConfig] = useState<QuizConfig>(DEFAULT_QUIZ_CONFIG);
   const [stats, setStats] = useState<LifetimeStats>(DEFAULT_STATS);
   const [history, setHistory] = useState<QuizSessionSummary[]>([]);
+  const [n5Progress, setN5Progress] = useState<N5ProgressState>(DEFAULT_N5_PROGRESS);
   const [activeSession, setActiveSession] = useState<ActiveQuizSession | null>(null);
   const [latestResult, setLatestResult] = useState<QuizSessionSummary | null>(null);
   const [viewingFromHistory, setViewingFromHistory] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
 
-  // Hydrate all state asynchronously from browser cookies on mount and keep clock updated
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [isCloudSyncing, setIsCloudSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [historyCursorDoc, setHistoryCursorDoc] =
+    useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMoreCloudHistory, setHasMoreCloudHistory] = useState(false);
+  const [isLoadingMoreHistory, setIsLoadingMoreHistory] = useState(false);
+
+  // Hydrate local cookies/storage immediately on mount
   useEffect(() => {
     const hydrateTimer = window.setTimeout(() => {
       const currentNow = Date.now();
       setNowMs(currentNow);
-      setConfig(loadQuizConfig());
+      setConfig(normalizeQuizConfig(loadQuizConfig()));
 
       const savedActive = loadActiveSession();
       if (savedActive) {
@@ -85,6 +208,7 @@ export default function KanaStudioApp() {
 
       setStats(loadLifetimeStats());
       setHistory(loadSessionHistory());
+      setN5Progress(loadLocalN5Progress());
     }, 0);
 
     const clockInterval = window.setInterval(() => {
@@ -97,6 +221,106 @@ export default function KanaStudioApp() {
     };
   }, []);
 
+  const syncWithCloudUser = useCallback(async (user: User) => {
+    if (!user.emailVerified) {
+      setIsCloudSyncing(false);
+      return;
+    }
+
+    setIsCloudSyncing(true);
+    setSyncNotice(null);
+
+    try {
+      const localSnapshot = {
+        stats: loadLifetimeStats(),
+        history: loadSessionHistory(),
+        n5Progress: loadLocalN5Progress(),
+        config: loadQuizConfig(),
+      };
+
+      const hydrated = await hydrateAndMigrateUserData(user, localSnapshot);
+      setStats(hydrated.stats);
+      setHistory(hydrated.history);
+      setN5Progress(hydrated.n5Progress);
+      setHistoryCursorDoc(hydrated.lastHistoryDoc);
+      setHasMoreCloudHistory(hydrated.hasMoreHistory);
+
+      // Keep local cache synchronized in case user goes offline later
+      saveLifetimeStats(hydrated.stats);
+      writeCompactHistory(hydrated.history);
+      saveLocalN5Progress(hydrated.n5Progress);
+
+      if (hydrated.migratedCount > 0) {
+        setSyncNotice(
+          `${hydrated.migratedCount} riwayat latihan lokal berhasil digabungkan ke akun cloud Anda.`
+        );
+      }
+    } catch (error) {
+      if (isQuotaExceededError(error)) {
+        setSyncNotice(
+          'Kuota harian gratis Firestore tercapai. Latihan tetap berjalan dengan penyimpanan lokal.'
+        );
+      } else {
+        throw error;
+      }
+    } finally {
+      setIsCloudSyncing(false);
+    }
+  }, []);
+
+  // Listen for Firebase Auth state changes & enforce 7-day login session
+  useEffect(() => {
+    const verifyActiveSession = (user: User | null) => {
+      if (!user) {
+        setAuthUser(null);
+        setSessionExpiresAt(null);
+        setIsCloudSyncing(false);
+        setHistoryCursorDoc(null);
+        setHasMoreCloudHistory(false);
+        return false;
+      }
+
+      const evaluation = evaluateAuthSession(user);
+      if (evaluation.expired) {
+        clearAuthSession();
+        setAuthUser(null);
+        setSessionExpiresAt(null);
+        setIsCloudSyncing(false);
+        setSyncNotice(
+          'Sesi login Anda telah melewati batas 7 hari. Silakan masuk kembali untuk melanjutkan sinkronisasi cloud.'
+        );
+        void signOut(auth).catch((err) => console.error(err));
+        return false;
+      }
+
+      setAuthUser(user);
+      setSessionExpiresAt(evaluation.session.expiresAt);
+      return true;
+    };
+
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      const stillValid = verifyActiveSession(user);
+      if (stillValid && user && user.emailVerified) {
+        void syncWithCloudUser(user);
+      }
+    });
+
+    const handleVisibilityOrFocus = () => {
+      if (auth.currentUser) {
+        verifyActiveSession(auth.currentUser);
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [syncWithCloudUser]);
+
   const navigateTo = useCallback((nextView: AppView) => {
     setView(nextView);
     if (typeof window !== 'undefined') {
@@ -105,8 +329,9 @@ export default function KanaStudioApp() {
   }, []);
 
   const handleChangeConfig = useCallback((next: QuizConfig) => {
-    setConfig(next);
-    saveQuizConfig(next);
+    const normalized = normalizeQuizConfig(next);
+    setConfig(normalized);
+    saveQuizConfig(normalized);
   }, []);
 
   const startQuizWithConfig = useCallback(
@@ -120,7 +345,6 @@ export default function KanaStudioApp() {
         endAt: now + durationMs,
         answers: [],
       };
-      saveQuizConfig(targetConfig);
       saveActiveSession(newSession);
       setNowMs(now);
       setActiveSession(newSession);
@@ -141,14 +365,39 @@ export default function KanaStudioApp() {
       setActiveSession(null);
 
       const summary = finalizeSession(finalActive);
-      const updatedHistory = appendSessionToHistory(summary);
-      setHistory(updatedHistory);
-      setStats(loadLifetimeStats());
+      const updatedLocalHistory = appendSessionToHistory(summary);
+      const nextStats = loadLifetimeStats();
+
+      setHistory((prev) => {
+        const merged = [summary, ...prev.filter((s) => s.id !== summary.id)];
+        return merged;
+      });
+      setStats(nextStats);
       setLatestResult(summary);
       setViewingFromHistory(false);
       navigateTo('results');
+
+      if (authUser && authUser.emailVerified) {
+        void saveCompletedSessionToCloud(
+          authUser,
+          summary,
+          nextStats,
+          summary.config.module ?? 'kana',
+          summary.config.durationMinutes
+        ).catch((err) => {
+          if (isQuotaExceededError(err)) {
+            setSyncNotice(
+              'Kuota harian cloud tercapai. Hasil sesi ini tetap tersimpan aman di perangkat.'
+            );
+          } else {
+            console.error(err);
+          }
+        });
+      } else {
+        setHistory(updatedLocalHistory);
+      }
     },
-    [navigateTo]
+    [authUser, navigateTo]
   );
 
   const handleDiscardActiveSession = useCallback(() => {
@@ -159,10 +408,11 @@ export default function KanaStudioApp() {
   const handleHeroQuickStart = useCallback(
     (preset?: { questionType?: 'all' | 'char' | 'word' | 'sentence' }) => {
       if (preset?.questionType) {
-        const nextConfig: QuizConfig = {
+        const nextConfig: QuizConfig = normalizeQuizConfig({
           ...config,
+          module: 'kana',
           questionType: preset.questionType,
-        };
+        });
         handleChangeConfig(nextConfig);
       }
       navigateTo('setup');
@@ -179,18 +429,87 @@ export default function KanaStudioApp() {
     [navigateTo]
   );
 
+  const handleToggleN5Mastered = useCallback(
+    (bucket: N5BucketId, itemId: string) => {
+      setN5Progress((prev) => {
+        const currentList = prev[bucket] || [];
+        const exists = currentList.includes(itemId);
+        const nextList = exists
+          ? currentList.filter((id) => id !== itemId)
+          : [...currentList, itemId].slice(0, 1000);
+
+        const nextState: N5ProgressState = {
+          ...prev,
+          [bucket]: nextList,
+        };
+        saveLocalN5Progress(nextState);
+
+        if (authUser && authUser.emailVerified) {
+          void saveN5ProgressBucketToCloud(authUser, bucket, nextList).catch((err) => {
+            if (isQuotaExceededError(err)) {
+              setSyncNotice('Kuota harian cloud tercapai. Progres hafalan tetap disimpan lokal.');
+            } else {
+              console.error(err);
+            }
+          });
+        }
+
+        return nextState;
+      });
+    },
+    [authUser]
+  );
+
+  const handleLoadMoreCloudHistory = useCallback(async () => {
+    if (!authUser || !authUser.emailVerified || !historyCursorDoc || isLoadingMoreHistory) {
+      return;
+    }
+    setIsLoadingMoreHistory(true);
+    try {
+      const result = await fetchMoreCloudHistory(authUser, historyCursorDoc);
+      setHistory((prev) => {
+        const existingIds = new Set(prev.map((s) => s.id));
+        const additions = result.sessions.filter((s) => !existingIds.has(s.id));
+        return [...prev, ...additions].sort((a, b) => b.finishedAt - a.finishedAt);
+      });
+      setHistoryCursorDoc(result.lastDoc);
+      setHasMoreCloudHistory(result.hasMore);
+    } catch (error) {
+      if (isQuotaExceededError(error)) {
+        setSyncNotice('Kuota harian cloud tercapai saat memuat riwayat tambahan.');
+      } else {
+        console.error(error);
+      }
+    } finally {
+      setIsLoadingMoreHistory(false);
+    }
+  }, [authUser, historyCursorDoc, isLoadingMoreHistory]);
+
   const handleClearAllCookieData = useCallback(() => {
     clearAllCookieSessionData();
     setConfig(DEFAULT_QUIZ_CONFIG);
     setStats(DEFAULT_STATS);
     setHistory([]);
+    setHistoryCursorDoc(null);
+    setHasMoreCloudHistory(false);
     setActiveSession(null);
     setLatestResult(null);
-  }, []);
+
+    if (authUser && authUser.emailVerified) {
+      void resetCloudHistoryAndStats(authUser).catch((err) => {
+        if (isQuotaExceededError(err)) {
+          setSyncNotice('Kuota harian cloud tercapai saat menghapus riwayat cloud.');
+        } else {
+          console.error(err);
+        }
+      });
+    }
+  }, [authUser]);
 
   const hasValidActiveSession = Boolean(
     activeSession && nowMs > 0 && activeSession.endAt > nowMs
   );
+  const isCloudSynced = Boolean(authUser && authUser.emailVerified);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF9F6]">
@@ -198,7 +517,28 @@ export default function KanaStudioApp() {
         currentView={view}
         onNavigate={navigateTo}
         hasActiveSession={hasValidActiveSession}
+        user={authUser}
+        onOpenAuth={() => setAuthModalOpen(true)}
       />
+
+      {isCloudSyncing && (
+        <CloudSyncBanner message="Menyinkronkan progres dan riwayat latihan dengan akun cloud Anda..." />
+      )}
+
+      {!isCloudSyncing && syncNotice && (
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-3 w-full">
+          <div className="bg-white border border-[#E7E5E0] rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm text-[#52525B]">
+            <span>{syncNotice}</span>
+            <button
+              type="button"
+              onClick={() => setSyncNotice(null)}
+              className="text-xs font-semibold text-[#18181B] hover:underline shrink-0 cursor-pointer"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="flex-1">
         <AnimatePresence mode="wait">
@@ -212,19 +552,26 @@ export default function KanaStudioApp() {
             {view === 'home' && (
               <HeroSection
                 stats={stats}
+                history={history}
+                n5Progress={n5Progress}
                 hasActiveSession={hasValidActiveSession}
+                isCloudSynced={isCloudSynced}
+                authUser={authUser}
+                sessionExpiresAt={sessionExpiresAt}
                 onStartQuiz={handleHeroQuickStart}
                 onNavigate={navigateTo}
+                onInspectSession={handleInspectHistorySession}
+                onOpenAuth={() => setAuthModalOpen(true)}
               />
             )}
 
             {view === 'setup' && (
               <QuizSetup
-                config={config}
+                config={normalizeQuizConfig(config)}
                 activeSession={activeSession}
                 nowMs={nowMs}
                 onChangeConfig={handleChangeConfig}
-                onStartNewSession={() => startQuizWithConfig(config)}
+                onStartNewSession={() => startQuizWithConfig(normalizeQuizConfig(config))}
                 onResumeSession={() => navigateTo('quiz')}
                 onDiscardActiveSession={handleDiscardActiveSession}
               />
@@ -241,11 +588,11 @@ export default function KanaStudioApp() {
 
             {view === 'quiz' && !activeSession && (
               <QuizSetup
-                config={config}
+                config={normalizeQuizConfig(config)}
                 activeSession={null}
                 nowMs={nowMs}
                 onChangeConfig={handleChangeConfig}
-                onStartNewSession={() => startQuizWithConfig(config)}
+                onStartNewSession={() => startQuizWithConfig(normalizeQuizConfig(config))}
                 onResumeSession={() => navigateTo('quiz')}
                 onDiscardActiveSession={handleDiscardActiveSession}
               />
@@ -255,7 +602,10 @@ export default function KanaStudioApp() {
               <QuizResults
                 summary={latestResult}
                 onRetrySameConfig={() => startQuizWithConfig(latestResult.config)}
-                onChangeConfig={() => navigateTo('setup')}
+                onChangeConfig={() => {
+                  handleChangeConfig(latestResult.config);
+                  navigateTo('setup');
+                }}
                 isFromHistory={viewingFromHistory}
                 onBackToHistory={() => navigateTo('history')}
               />
@@ -263,27 +613,70 @@ export default function KanaStudioApp() {
 
             {view === 'chart' && <KanaChart />}
 
+            {view === 'n5' && (
+              <JlptN5Hub
+                n5Progress={n5Progress}
+                onToggleMastered={handleToggleN5Mastered}
+                onStartN5Quiz={startQuizWithConfig}
+                defaultDuration={config.durationMinutes}
+              />
+            )}
+
             {view === 'history' && (
               <HistoryView
                 history={history}
+                totalSessionsCount={stats.totalSessions}
+                isCloudSynced={isCloudSynced}
+                isLoading={isCloudSyncing}
+                hasMoreCloud={hasMoreCloudHistory}
+                isLoadingMoreCloud={isLoadingMoreHistory}
+                onLoadMoreCloud={handleLoadMoreCloudHistory}
                 onInspectSession={handleInspectHistorySession}
                 onStartQuiz={() => navigateTo('setup')}
                 onClearAllData={handleClearAllCookieData}
+                onOpenAuth={() => setAuthModalOpen(true)}
               />
             )}
           </motion.div>
         </AnimatePresence>
       </main>
 
-      {/* Quiet Footer on Desktop */}
       {view !== 'quiz' && (
         <footer className="hidden md:block border-t border-[#E7E5E0] bg-[#FAF9F6]">
           <div className="max-w-6xl mx-auto px-6 py-6 flex items-center justify-between text-xs text-[#71717A]">
-            <span>Kana Studio · Latihan Hiragana & Katakana Bahasa Jepang</span>
-            <span>Progres latihan tersimpan lokal di cookie sesi browser</span>
+            <span>Kana Studio · Latihan Hiragana, Katakana & JLPT N5 Bahasa Jepang</span>
+            <span>
+              {isCloudSynced
+                ? 'Tersinkronisasi aman dengan Firebase Cloud Firestore'
+                : 'Mode Tamu · Tersimpan lokal (Masuk Google/Email untuk sinkronisasi cloud)'}
+            </span>
           </div>
         </footer>
       )}
+
+      <AuthModal
+        isOpen={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        user={authUser}
+        sessionExpiresAt={sessionExpiresAt}
+        onAuthRefreshed={async () => {
+          if (auth.currentUser) {
+            const sess = recordAuthSession(auth.currentUser.uid);
+            setAuthUser(auth.currentUser);
+            setSessionExpiresAt(sess.expiresAt);
+            await syncWithCloudUser(auth.currentUser);
+          }
+        }}
+        localStatsCount={history.length}
+      />
     </div>
+  );
+}
+
+export default function KanaStudioApp() {
+  return (
+    <FirebaseErrorBoundary>
+      <KanaStudioContent />
+    </FirebaseErrorBoundary>
   );
 }
