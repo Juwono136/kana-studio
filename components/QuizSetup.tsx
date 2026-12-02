@@ -18,11 +18,14 @@ import {
   ActiveQuizSession,
   CategoryFilter,
   ExerciseFormat,
+  QUIZ_DIFFICULTY_OPTIONS,
   QuestionTypeFilter,
   QuizConfig,
+  QuizDifficulty,
   QuizDurationMinutes,
   QuizModule,
   ScriptMode,
+  normalizeDifficulty,
   normalizeExerciseFormats,
 } from '@/lib/cookie-session';
 import { CATEGORY_LABELS } from '@/lib/kana-data';
@@ -34,7 +37,7 @@ import {
   N5GrammarCategory,
 } from '@/lib/n5-grammar-data';
 import { N5_CURRICULUM_COUNTS } from '@/lib/n5-counts';
-import { EXERCISE_FORMAT_META } from '@/lib/quiz-engine';
+import { DIFFICULTY_META, EXERCISE_FORMAT_META } from '@/lib/quiz-engine';
 
 interface QuizSetupProps {
   config: QuizConfig;
@@ -149,6 +152,8 @@ export default function QuizSetup({
   const [bunpouFilterCat, setBunpouFilterCat] = useState<N5GrammarCategory | 'all'>('all');
   const [bunpouScopeOverride, setBunpouScopeOverride] = useState<'all' | 'custom' | null>(null);
 
+  const selectedDifficulty: QuizDifficulty = normalizeDifficulty(config.difficulty);
+
   const selectedFormats = useMemo(
     () => normalizeExerciseFormats(config.exerciseFormats),
     [config.exerciseFormats]
@@ -189,6 +194,7 @@ export default function QuizSetup({
         durationMinutes: config.durationMinutes,
         selectedGrammarIds: config.selectedGrammarIds,
         exerciseFormats: selectedFormats,
+        difficulty: selectedDifficulty,
       });
       return;
     }
@@ -207,6 +213,7 @@ export default function QuizSetup({
       durationMinutes: config.durationMinutes,
       selectedGrammarIds: config.selectedGrammarIds,
       exerciseFormats: selectedFormats,
+      difficulty: selectedDifficulty,
     });
   };
 
@@ -338,8 +345,9 @@ export default function QuizSetup({
     );
   };
 
-  const formatStepNumber = activeModule === 'kana' ? 5 : 3;
-  const durationStepNumber = activeModule === 'kana' ? 6 : 4;
+  const difficultyStepNumber = activeModule === 'kana' ? 5 : 3;
+  const formatStepNumber = activeModule === 'kana' ? 6 : 4;
+  const durationStepNumber = activeModule === 'kana' ? 7 : 5;
 
   return (
     <motion.div
@@ -801,6 +809,65 @@ export default function QuizSetup({
             </section>
           )}
 
+          {/* Difficulty Level Selector (Shared across ALL modules) */}
+          <section className="bg-white border border-[#E7E5E0] rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-semibold text-[#18181B]">
+                  {difficultyStepNumber}. Pilih Level Kesulitan Soal
+                </h2>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Berlaku untuk seluruh latihan Kana, Kosakata, Kanji, maupun Bunpou N5.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-[#D9381E]">
+                {DIFFICULTY_META[selectedDifficulty].shortLabel}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {QUIZ_DIFFICULTY_OPTIONS.map((diffKey) => {
+                const meta = DIFFICULTY_META[diffKey];
+                const active = selectedDifficulty === diffKey;
+                return (
+                  <button
+                    key={diffKey}
+                    type="button"
+                    onClick={() =>
+                      onChangeConfig({
+                        ...config,
+                        difficulty: diffKey,
+                      })
+                    }
+                    className={`min-h-[68px] p-3.5 rounded-xl border text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9381E] ${
+                      diffKey === 'mixed' ? 'sm:col-span-2 lg:col-span-3' : ''
+                    } ${
+                      active
+                        ? 'bg-[#18181B] text-white border-[#18181B]'
+                        : 'bg-[#FAF9F6] text-[#18181B] border-[#E7E5E0] hover:border-[#C7C4BC]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-sm">{meta.label}</span>
+                      {active && (
+                        <span className="w-5 h-5 rounded-md bg-[#D9381E] text-white flex items-center justify-center shrink-0">
+                          <Check className="w-3.5 h-3.5" />
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      className={`text-xs mt-1 leading-relaxed ${
+                        active ? 'text-[#D4D4D8]' : 'text-[#64748B]'
+                      }`}
+                    >
+                      {meta.desc}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
           {/* NEW SECTION: Interactive Exercise Formats Multi-Select */}
           <section className="bg-white border border-[#E7E5E0] rounded-2xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -972,6 +1039,13 @@ export default function QuizSetup({
               </dt>
               <dd className="font-semibold text-[#18181B] text-right tabular-nums">
                 {getSummaryCategoryText()}
+              </dd>
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-[#64748B]">Level Soal</dt>
+              <dd className="font-semibold text-[#18181B] text-right">
+                {DIFFICULTY_META[selectedDifficulty].shortLabel}
               </dd>
             </div>
 

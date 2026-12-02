@@ -24,10 +24,12 @@ import {
   CategoryFilter,
   ExerciseFormat,
   N5ProgressState,
+  QUIZ_DIFFICULTY_OPTIONS,
   QuizConfig,
+  QuizDifficulty,
   QuizDurationMinutes,
 } from '@/lib/cookie-session';
-import { EXERCISE_FORMAT_META } from '@/lib/quiz-engine';
+import { DIFFICULTY_META, EXERCISE_FORMAT_META } from '@/lib/quiz-engine';
 import { N5BucketId } from '@/lib/firestore-service';
 import { speakJapanese, useSpeechSupported } from '@/lib/speech';
 import { JlptN5Skeleton } from './LoadingSkeleton';
@@ -71,6 +73,7 @@ export default function JlptN5Hub({
   const [category, setCategory] = useState<string>('all');
   const [page, setPage] = useState(1);
   const [duration, setDuration] = useState<QuizDurationMinutes>(defaultDuration);
+  const [difficulty, setDifficulty] = useState<QuizDifficulty>('mixed');
   const [showBunpouTopicPicker, setShowBunpouTopicPicker] = useState(false);
   const [selectedBunpouIds, setSelectedBunpouIds] = useState<string[]>([]);
   const [showFormatPicker, setShowFormatPicker] = useState(false);
@@ -215,6 +218,7 @@ export default function JlptN5Hub({
       durationMinutes: duration,
       selectedGrammarIds: usingCustomTopics ? selectedBunpouIds : undefined,
       exerciseFormats: selectedFormats,
+      difficulty,
     });
   };
 
@@ -277,6 +281,7 @@ export default function JlptN5Hub({
               {activeTab === 'bunpou' && selectedBunpouIds.length > 0
                 ? `${selectedBunpouIds.length} topik bunpou dipilih khusus · `
                 : 'Soal diacak otomatis sesuai tab & filter aktif · '}
+              Level {DIFFICULTY_META[difficulty].shortLabel} ·{' '}
               {selectedFormats.length === ALL_EXERCISE_FORMATS.length
                 ? 'Semua 7 tipe soal aktif'
                 : `${selectedFormats.length} tipe soal aktif`}
@@ -353,6 +358,32 @@ export default function JlptN5Hub({
               <Play className="w-4 h-4 fill-current shrink-0" />
               <span>Mulai Kuis ({duration} Menit)</span>
             </button>
+          </div>
+        </div>
+
+        {/* Difficulty Selector Row inside Quick Quiz Launcher */}
+        <div className="pt-3 border-t border-[#F0EEE9] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <span className="text-xs font-medium text-[#64748B] shrink-0">
+            Level Kesulitan Soal:
+          </span>
+          <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5">
+            {QUIZ_DIFFICULTY_OPTIONS.map((diffKey) => {
+              const active = difficulty === diffKey;
+              return (
+                <button
+                  key={diffKey}
+                  type="button"
+                  onClick={() => setDifficulty(diffKey)}
+                  className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-[#18181B] text-white border-[#18181B]'
+                      : 'bg-[#FAF9F6] text-[#52525B] border-[#E7E5E0] hover:border-[#C7C4BC]'
+                  }`}
+                >
+                  {DIFFICULTY_META[diffKey].shortLabel}
+                </button>
+              );
+            })}
           </div>
         </div>
 

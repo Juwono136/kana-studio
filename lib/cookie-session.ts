@@ -47,6 +47,16 @@ export const ALL_EXERCISE_FORMATS: ExerciseFormat[] = [
   'sentence_translation',
 ];
 
+export type QuizDifficulty = 'mixed' | 'easy' | 'medium' | 'hard' | 'very_hard';
+
+export const QUIZ_DIFFICULTY_OPTIONS: QuizDifficulty[] = [
+  'mixed',
+  'easy',
+  'medium',
+  'hard',
+  'very_hard',
+];
+
 export interface QuizConfig {
   module?: QuizModule;
   script: ScriptMode;
@@ -55,6 +65,7 @@ export interface QuizConfig {
   durationMinutes: QuizDurationMinutes;
   selectedGrammarIds?: string[];
   exerciseFormats?: ExerciseFormat[];
+  difficulty?: QuizDifficulty;
 }
 
 export interface QuizAnswerRecord {
@@ -116,6 +127,7 @@ export const DEFAULT_QUIZ_CONFIG: QuizConfig = {
   questionType: 'all',
   durationMinutes: 5,
   exerciseFormats: ALL_EXERCISE_FORMATS,
+  difficulty: 'mixed',
 };
 
 export const DEFAULT_STATS: LifetimeStats = {
@@ -322,6 +334,29 @@ export function normalizeExerciseFormats(formats?: ExerciseFormat[]): ExerciseFo
   return valid.length > 0 ? valid : [...ALL_EXERCISE_FORMATS];
 }
 
+const DIFFICULTY_TO_CODE: Record<QuizDifficulty, string> = {
+  mixed: 'mx',
+  easy: 'ez',
+  medium: 'md',
+  hard: 'hd',
+  very_hard: 'vh',
+};
+
+const CODE_TO_DIFFICULTY: Record<string, QuizDifficulty> = {
+  mx: 'mixed',
+  ez: 'easy',
+  md: 'medium',
+  hd: 'hard',
+  vh: 'very_hard',
+};
+
+export function normalizeDifficulty(difficulty?: QuizDifficulty): QuizDifficulty {
+  if (difficulty && difficulty in DIFFICULTY_TO_CODE) {
+    return difficulty;
+  }
+  return 'mixed';
+}
+
 // Compact serializers
 function serializeFormats(formats?: ExerciseFormat[]): string {
   const norm = normalizeExerciseFormats(formats);
@@ -341,9 +376,14 @@ function parseFormats(raw?: string): ExerciseFormat[] {
 function serializeConfig(c: QuizConfig): string {
   const mod = c.module ?? 'kana';
   const fmt = serializeFormats(c.exerciseFormats);
-  return fmt === 'all'
-    ? `${mod}|${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}`
-    : `${mod}|${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}|${fmt}`;
+  const diffCode = DIFFICULTY_TO_CODE[normalizeDifficulty(c.difficulty)];
+  if (fmt === 'all' && diffCode === 'mx') {
+    return `${mod}|${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}`;
+  }
+  if (diffCode === 'mx') {
+    return `${mod}|${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}|${fmt}`;
+  }
+  return `${mod}|${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}|${fmt}|${diffCode}`;
 }
 
 function parseConfig(raw: string): QuizConfig | null {
@@ -358,9 +398,10 @@ function parseConfig(raw: string): QuizConfig | null {
       questionType: (parts[2] as QuestionTypeFilter) || DEFAULT_QUIZ_CONFIG.questionType,
       durationMinutes: dur as QuizDurationMinutes,
       exerciseFormats: [...ALL_EXERCISE_FORMATS],
+      difficulty: 'mixed',
     };
   }
-  if (parts.length === 5 || parts.length === 6) {
+  if (parts.length === 5 || parts.length === 6 || parts.length === 7) {
     const dur = Number.parseInt(parts[4], 10);
     if (![1, 5, 10, 20, 30].includes(dur)) return null;
     return {
@@ -370,6 +411,7 @@ function parseConfig(raw: string): QuizConfig | null {
       questionType: (parts[3] as QuestionTypeFilter) || DEFAULT_QUIZ_CONFIG.questionType,
       durationMinutes: dur as QuizDurationMinutes,
       exerciseFormats: parseFormats(parts[5]),
+      difficulty: parts[6] ? (CODE_TO_DIFFICULTY[parts[6]] ?? 'mixed') : 'mixed',
     };
   }
   return null;

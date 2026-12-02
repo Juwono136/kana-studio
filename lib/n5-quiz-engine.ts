@@ -1,14 +1,23 @@
-import { ExerciseFormat, QuizConfig, normalizeExerciseFormats } from './cookie-session';
+import {
+  ExerciseFormat,
+  QuizConfig,
+  normalizeDifficulty,
+  normalizeExerciseFormats,
+} from './cookie-session';
 import {
   BankToken,
+  ConcreteDifficulty,
   MatchPairItem,
   QuizQuestion,
   createBankTokens,
+  getDifficultyParams,
   pickNextFormat,
+  resolveQuestionDifficulty,
   shuffleArray,
   splitKanaMoras,
   tokenizeIndonesianSentence,
   tokenizeJapaneseSentence,
+  withDifficultyLabel,
 } from './quiz-engine';
 import { N5_VOCAB_ITEMS, N5VocabItem } from './n5-vocab-data';
 import { N5_KANJI_ITEMS, N5KanjiItem } from './n5-kanji-data';
@@ -22,13 +31,23 @@ function makeId(prefix: string): string {
 // 1. KOSAKATA JLPT N5 BUILDERS (7 FORMATS)
 // ==========================================
 
-function buildVocabMcq(item: N5VocabItem): QuizQuestion {
+function buildVocabMcq(item: N5VocabItem, diff: ConcreteDifficulty): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const sameCategoryPool = N5_VOCAB_ITEMS.filter(
     (v) => v.id !== item.id && v.meaning !== item.meaning
   );
-  const prioritized = sameCategoryPool.filter((v) => v.category === item.category);
-  const pool = [...shuffleArray(prioritized), ...shuffleArray(sameCategoryPool)];
-  const askMeaning = Math.random() < 0.7;
+  const prioritized = sameCategoryPool.filter(
+    (v) => v.category === item.category && v.pos === item.pos
+  );
+  const sameCat = sameCategoryPool.filter((v) => v.category === item.category);
+  const pool =
+    diff === 'hard' || diff === 'very_hard'
+      ? [...shuffleArray(prioritized), ...shuffleArray(sameCat), ...shuffleArray(sameCategoryPool)]
+      : diff === 'easy'
+        ? shuffleArray(sameCategoryPool)
+        : [...shuffleArray(sameCat), ...shuffleArray(sameCategoryPool)];
+
+  const askMeaning = Math.random() < (diff === 'easy' ? 0.8 : diff === 'very_hard' ? 0.55 : 0.7);
 
   if (askMeaning) {
     const distractors: string[] = [];
@@ -45,10 +64,14 @@ function buildVocabMcq(item: N5VocabItem): QuizQuestion {
       questionType: 'vocab',
       script: 'n5',
       category: item.category,
-      questionLabel: `Pilihan Ganda · Kosakata N5 (${item.pos})`,
+      questionLabel: withDifficultyLabel(`Pilihan Ganda · Kosakata N5 (${item.pos})`, diff),
       instruction: 'Pilih arti bahasa Indonesia yang tepat untuk kosakata berikut:',
       prompt: item.kanji ?? item.kana,
-      promptSub: item.kanji ? `${item.kana} · [${item.romaji}]` : `[${item.romaji}]`,
+      promptSub: params.hideHints
+        ? undefined
+        : item.kanji
+          ? `${item.kana} · [${item.romaji}]`
+          : `[${item.romaji}]`,
       options,
       correctAnswer: item.meaning,
       explanation: `${displayWord} (${item.romaji}) berarti "${item.meaning}".${
@@ -61,36 +84,51 @@ function buildVocabMcq(item: N5VocabItem): QuizQuestion {
   const distractors: string[] = [];
   for (const candidate of pool) {
     if (distractors.length >= 3) break;
-    if (candidate.kana !== item.kana && !distractors.includes(candidate.kana)) {
-      distractors.push(candidate.kana);
+    const candText =
+      diff === 'very_hard' && candidate.kanji ? candidate.kanji : candidate.kana;
+    const targetText = diff === 'very_hard' && item.kanji ? item.kanji : item.kana;
+    if (candText !== targetText && !distractors.includes(candText)) {
+      distractors.push(candText);
     }
   }
-  const options = shuffleArray([item.kana, ...distractors]);
+  const targetAnswer = diff === 'very_hard' && item.kanji ? item.kanji : item.kana;
+  const options = shuffleArray([targetAnswer, ...distractors]);
   return {
     id: makeId(`q-n5v-${item.id}`),
     format: 'multiple_choice',
     questionType: 'vocab',
     script: 'n5',
     category: item.category,
-    questionLabel: `Pilihan Ganda · Kosakata N5 (${item.pos})`,
+    questionLabel: withDifficultyLabel(`Pilihan Ganda · Kosakata N5 (${item.pos})`, diff),
     instruction: 'Pilih kosakata bahasa Jepang yang tepat untuk arti berikut:',
     prompt: item.meaning,
-    promptSub: item.pos,
+    promptSub: params.hideHints ? undefined : item.pos,
     options,
-    correctAnswer: item.kana,
+    correctAnswer: targetAnswer,
     explanation: `"${item.meaning}" dalam bahasa Jepang adalah ${item.kanji ? `${item.kanji} (${item.kana})` : item.kana} [${item.romaji}].`,
     speakText: item.kana,
   };
 }
 
-function buildVocabMatchPairs(pool: N5VocabItem[], category: string): QuizQuestion {
+function buildVocabMatchPairs(
+  pool: N5VocabItem[],
+  category: string,
+  diff: ConcreteDifficulty
+): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const pairs: MatchPairItem[] = [];
   const usedLeft = new Set<string>();
   const usedRight = new Set<string>();
 
   for (const v of shuffleArray(pool.length >= 4 ? pool : N5_VOCAB_ITEMS)) {
     if (pairs.length >= 4) break;
-    const leftText = v.kanji ? `${v.kanji} (${v.kana})` : v.kana;
+    // On hard/very_hard, hide kana furigana alongside kanji if kanji exists!
+    const leftText =
+      params.hideHints && v.kanji
+        ? v.kanji
+        : v.kanji
+          ? `${v.kanji} (${v.kana})`
+          : v.kana;
     if (usedLeft.has(leftText) || usedRight.has(v.meaning)) continue;
     usedLeft.add(leftText);
     usedRight.add(v.meaning);
@@ -108,7 +146,7 @@ function buildVocabMatchPairs(pool: N5VocabItem[], category: string): QuizQuesti
     questionType: 'vocab',
     script: 'n5',
     category,
-    questionLabel: 'Match the Pairs · Kosakata JLPT N5',
+    questionLabel: withDifficultyLabel('Match the Pairs · Kosakata JLPT N5', diff),
     instruction: 'Pasangkan kosakata bahasa Jepang di kiri dengan arti yang tepat di kanan:',
     prompt: pairs.map((p) => p.left).join(' · '),
     promptSub: 'Cocokkan 4 pasangan kosakata N5',
@@ -120,18 +158,27 @@ function buildVocabMatchPairs(pool: N5VocabItem[], category: string): QuizQuesti
   };
 }
 
-function buildVocabWordSelection(item: N5VocabItem, pool: N5VocabItem[]): QuizQuestion {
+function buildVocabWordSelection(
+  item: N5VocabItem,
+  pool: N5VocabItem[],
+  diff: ConcreteDifficulty
+): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const others = shuffleArray(
-    (pool.length >= 4 ? pool : N5_VOCAB_ITEMS).filter(
+    (pool.length >= params.wordChoiceCount ? pool : N5_VOCAB_ITEMS).filter(
       (v) => v.id !== item.id && v.kana !== item.kana && v.meaning !== item.meaning
     )
-  ).slice(0, 3);
+  ).slice(0, params.wordChoiceCount - 1);
 
   const choices = shuffleArray([
-    { text: item.kanji ?? item.kana, sub: item.kanji ? item.kana : undefined, speak: item.kana },
+    {
+      text: item.kanji ?? item.kana,
+      sub: !params.hideHints && item.kanji ? item.kana : undefined,
+      speak: item.kana,
+    },
     ...others.map((o) => ({
       text: o.kanji ?? o.kana,
-      sub: o.kanji ? o.kana : undefined,
+      sub: !params.hideHints && o.kanji ? o.kana : undefined,
       speak: o.kana,
     })),
   ]);
@@ -143,10 +190,10 @@ function buildVocabWordSelection(item: N5VocabItem, pool: N5VocabItem[]): QuizQu
     questionType: 'vocab',
     script: 'n5',
     category: item.category,
-    questionLabel: `Word Selection · Kosakata N5 (${item.pos})`,
+    questionLabel: withDifficultyLabel(`Word Selection · Kosakata N5 (${item.pos})`, diff),
     instruction: 'Pilih kartu kosakata bahasa Jepang yang sesuai dengan arti berikut:',
     prompt: item.meaning,
-    promptSub: `Kelas kata: ${item.pos}`,
+    promptSub: params.hideHints ? undefined : `Kelas kata: ${item.pos}`,
     options: choices.map((c) => c.text),
     correctAnswer: targetText,
     explanation: `"${item.meaning}" dalam bahasa Jepang adalah ${item.kanji ? `${item.kanji} (${item.kana})` : item.kana} [${item.romaji}].`,
@@ -155,7 +202,12 @@ function buildVocabWordSelection(item: N5VocabItem, pool: N5VocabItem[]): QuizQu
   };
 }
 
-function buildVocabWordBank(item: N5VocabItem, pool: N5VocabItem[]): QuizQuestion {
+function buildVocabWordBank(
+  item: N5VocabItem,
+  pool: N5VocabItem[],
+  diff: ConcreteDifficulty
+): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const withEx = item.example
     ? item
     : shuffleArray(pool.filter((v) => Boolean(v.example)))[0];
@@ -164,9 +216,13 @@ function buildVocabWordBank(item: N5VocabItem, pool: N5VocabItem[]): QuizQuestio
     const correctTokens = tokenizeJapaneseSentence(withEx.example.jp);
     if (correctTokens.length >= 2) {
       const distractorTokens = N5_VOCAB_ITEMS.filter((v) => v.id !== withEx.id && v.example)
-        .slice(0, 12)
+        .slice(0, 16)
         .flatMap((v) => tokenizeJapaneseSentence(v.example!.jp));
-      const bankTokens = createBankTokens(correctTokens, distractorTokens, 3);
+      const bankTokens = createBankTokens(
+        correctTokens,
+        distractorTokens,
+        params.bankDistractors
+      );
 
       return {
         id: makeId(`q-n5v-wb-${withEx.id}`),
@@ -174,10 +230,12 @@ function buildVocabWordBank(item: N5VocabItem, pool: N5VocabItem[]): QuizQuestio
         questionType: 'vocab',
         script: 'n5',
         category: withEx.category,
-        questionLabel: 'Word Bank / Sentence Building · Kosakata N5',
+        questionLabel: withDifficultyLabel('Word Bank / Sentence Building · Kosakata N5', diff),
         instruction: 'Susun kalimat bahasa Jepang untuk arti berikut dari blok kata yang tersedia:',
         prompt: withEx.example.id,
-        promptSub: `Kosakata inti: ${withEx.kanji ? `${withEx.kanji} (${withEx.kana})` : withEx.kana} — ${withEx.meaning}`,
+        promptSub: params.hideHints
+          ? undefined
+          : `Kosakata inti: ${withEx.kanji ? `${withEx.kanji} (${withEx.kana})` : withEx.kana} — ${withEx.meaning}`,
         options: bankTokens.map((t) => t.text),
         correctAnswer: correctTokens.join(' '),
         explanation: `Kalimat lengkap: ${withEx.example.jp} (${withEx.example.romaji}) berarti "${withEx.example.id}".`,
@@ -190,9 +248,13 @@ function buildVocabWordBank(item: N5VocabItem, pool: N5VocabItem[]): QuizQuestio
 
   const correctTokens = splitKanaMoras(item.kana);
   const distractorMoras = shuffleArray(pool.length >= 4 ? pool : N5_VOCAB_ITEMS)
-    .slice(0, 6)
+    .slice(0, 8)
     .flatMap((v) => splitKanaMoras(v.kana));
-  const bankTokens = createBankTokens(correctTokens, distractorMoras, 3);
+  const bankTokens = createBankTokens(
+    correctTokens,
+    distractorMoras,
+    params.bankDistractors
+  );
 
   return {
     id: makeId(`q-n5v-wb-${item.id}`),
@@ -200,10 +262,10 @@ function buildVocabWordBank(item: N5VocabItem, pool: N5VocabItem[]): QuizQuestio
     questionType: 'vocab',
     script: 'n5',
     category: item.category,
-    questionLabel: 'Word Bank · Susun Kosakata N5',
+    questionLabel: withDifficultyLabel('Word Bank · Susun Kosakata N5', diff),
     instruction: 'Susun ejaan Kana yang tepat untuk kosakata berikut:',
     prompt: item.meaning,
-    promptSub: `Pelafalan: [${item.romaji}]`,
+    promptSub: params.hideHints ? undefined : `Pelafalan: [${item.romaji}]`,
     options: bankTokens.map((t) => t.text),
     correctAnswer: item.kana,
     explanation: `"${item.meaning}" ditulis ${item.kana}${item.kanji ? ` (${item.kanji})` : ''} [${item.romaji}].`,
@@ -213,7 +275,11 @@ function buildVocabWordBank(item: N5VocabItem, pool: N5VocabItem[]): QuizQuestio
   };
 }
 
-function buildVocabFillBlank(item: N5VocabItem, pool: N5VocabItem[]): QuizQuestion {
+function buildVocabFillBlank(
+  item: N5VocabItem,
+  pool: N5VocabItem[],
+  diff: ConcreteDifficulty
+): QuizQuestion {
   const candidates = (item.example ? [item] : []).concat(
     shuffleArray(pool.filter((v) => Boolean(v.example)))
   );
@@ -232,11 +298,17 @@ function buildVocabFillBlank(item: N5VocabItem, pool: N5VocabItem[]): QuizQuesti
       const idx = jp.indexOf(matchTarget);
       const before = jp.slice(0, idx);
       const after = jp.slice(idx + matchTarget.length);
-      const distractors = shuffleArray(
-        N5_VOCAB_ITEMS.filter(
-          (v) => v.id !== cand.id && (v.kanji ?? v.kana) !== matchTarget
-        )
-      )
+      const sameCatDistractors = N5_VOCAB_ITEMS.filter(
+        (v) => v.id !== cand.id && v.category === cand.category && (v.kanji ?? v.kana) !== matchTarget
+      );
+      const anyDistractors = N5_VOCAB_ITEMS.filter(
+        (v) => v.id !== cand.id && (v.kanji ?? v.kana) !== matchTarget
+      );
+      const sourcePool =
+        (diff === 'hard' || diff === 'very_hard') && sameCatDistractors.length >= 3
+          ? sameCatDistractors
+          : anyDistractors;
+      const distractors = shuffleArray(sourcePool)
         .slice(0, 3)
         .map((v) => (cand.kanji && v.kanji ? v.kanji : v.kana));
       const options = shuffleArray([matchTarget, ...distractors]);
@@ -247,7 +319,7 @@ function buildVocabFillBlank(item: N5VocabItem, pool: N5VocabItem[]): QuizQuesti
         questionType: 'vocab',
         script: 'n5',
         category: cand.category,
-        questionLabel: 'Fill in the Blanks · Kosakata N5',
+        questionLabel: withDifficultyLabel('Fill in the Blanks · Kosakata N5', diff),
         instruction: 'Pilih kosakata yang tepat untuk melengkapi kalimat rumpang berikut:',
         prompt: `${before}(   )${after}`,
         promptSub: `Arti: "${cand.example.id}"`,
@@ -260,10 +332,14 @@ function buildVocabFillBlank(item: N5VocabItem, pool: N5VocabItem[]): QuizQuesti
     }
   }
 
-  return buildVocabMcq(item);
+  return buildVocabMcq(item, diff);
 }
 
-function buildVocabCompleteSentence(item: N5VocabItem, pool: N5VocabItem[]): QuizQuestion {
+function buildVocabCompleteSentence(
+  item: N5VocabItem,
+  pool: N5VocabItem[],
+  diff: ConcreteDifficulty
+): QuizQuestion {
   const withExPool = shuffleArray(
     (pool.length >= 4 ? pool : N5_VOCAB_ITEMS).filter(
       (v) => v.example && tokenizeJapaneseSentence(v.example.jp).length >= 2
@@ -274,7 +350,8 @@ function buildVocabCompleteSentence(item: N5VocabItem, pool: N5VocabItem[]): Qui
 
   if (chosen && chosen.example) {
     const tokens = tokenizeJapaneseSentence(chosen.example.jp);
-    const splitAt = Math.max(1, tokens.length - 2);
+    const tailLen = diff === 'hard' || diff === 'very_hard' ? Math.min(3, Math.max(2, tokens.length - 1)) : 2;
+    const splitAt = Math.max(1, tokens.length - tailLen);
     const prefix = tokens.slice(0, splitAt).join(' ');
     const ending = tokens.slice(splitAt).join(' ');
 
@@ -282,7 +359,7 @@ function buildVocabCompleteSentence(item: N5VocabItem, pool: N5VocabItem[]): Qui
       .filter((v) => v.id !== chosen.id && v.example)
       .map((v) => {
         const t = tokenizeJapaneseSentence(v.example!.jp);
-        return t.slice(Math.max(1, t.length - 2)).join(' ');
+        return t.slice(Math.max(1, t.length - tailLen)).join(' ');
       })
       .filter((e) => e && e !== ending);
 
@@ -299,7 +376,7 @@ function buildVocabCompleteSentence(item: N5VocabItem, pool: N5VocabItem[]): Qui
       questionType: 'vocab',
       script: 'n5',
       category: chosen.category,
-      questionLabel: 'Complete the Sentence · Kosakata N5',
+      questionLabel: withDifficultyLabel('Complete the Sentence · Kosakata N5', diff),
       instruction: 'Pilih bagian penutup yang tepat untuk melengkapi kalimat:',
       prompt: `${prefix} ＿＿＿`,
       promptSub: `Target arti: "${chosen.example.id}"`,
@@ -311,10 +388,15 @@ function buildVocabCompleteSentence(item: N5VocabItem, pool: N5VocabItem[]): Qui
     };
   }
 
-  return buildVocabMcq(item);
+  return buildVocabMcq(item, diff);
 }
 
-function buildVocabSentenceTranslation(item: N5VocabItem, pool: N5VocabItem[]): QuizQuestion {
+function buildVocabSentenceTranslation(
+  item: N5VocabItem,
+  pool: N5VocabItem[],
+  diff: ConcreteDifficulty
+): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const withExPool = shuffleArray(
     (pool.length >= 4 ? pool : N5_VOCAB_ITEMS).filter((v) => Boolean(v.example))
   );
@@ -323,9 +405,13 @@ function buildVocabSentenceTranslation(item: N5VocabItem, pool: N5VocabItem[]): 
   if (chosen && chosen.example) {
     const correctTokens = tokenizeIndonesianSentence(chosen.example.id);
     const distractorWords = N5_VOCAB_ITEMS.filter((v) => v.id !== chosen.id && v.example)
-      .slice(0, 14)
+      .slice(0, 16)
       .flatMap((v) => tokenizeIndonesianSentence(v.example!.id));
-    const bankTokens = createBankTokens(correctTokens, distractorWords, 3);
+    const bankTokens = createBankTokens(
+      correctTokens,
+      distractorWords,
+      params.bankDistractors
+    );
 
     return {
       id: makeId(`q-n5v-st-${chosen.id}`),
@@ -333,10 +419,10 @@ function buildVocabSentenceTranslation(item: N5VocabItem, pool: N5VocabItem[]): 
       questionType: 'vocab',
       script: 'n5',
       category: chosen.category,
-      questionLabel: 'Sentence Translation · Kosakata N5',
+      questionLabel: withDifficultyLabel('Sentence Translation · Kosakata N5', diff),
       instruction: 'Susun terjemahan bahasa Indonesia dari kalimat Jepang berikut:',
       prompt: chosen.example.jp,
-      promptSub: `Bacaan: ${chosen.example.romaji}`,
+      promptSub: params.hideHints ? undefined : `Bacaan: ${chosen.example.romaji}`,
       options: bankTokens.map((t) => t.text),
       correctAnswer: correctTokens.join(' '),
       explanation: `"${chosen.example.jp}" (${chosen.example.romaji}) berarti "${chosen.example.id}".`,
@@ -346,20 +432,26 @@ function buildVocabSentenceTranslation(item: N5VocabItem, pool: N5VocabItem[]): 
     };
   }
 
-  return buildVocabMcq(item);
+  return buildVocabMcq(item, diff);
 }
 
 // ==========================================
 // 2. KANJI JLPT N5 BUILDERS (7 FORMATS)
 // ==========================================
 
-function buildKanjiMcq(item: N5KanjiItem): QuizQuestion {
-  const pool = shuffleArray(
-    N5_KANJI_ITEMS.filter((k) => k.id !== item.id && k.meaning !== item.meaning)
-  );
-  const roll = Math.random();
+function buildKanjiMcq(item: N5KanjiItem, diff: ConcreteDifficulty): QuizQuestion {
+  const params = getDifficultyParams(diff);
+  const allOther = N5_KANJI_ITEMS.filter((k) => k.id !== item.id && k.meaning !== item.meaning);
+  const sameCat = allOther.filter((k) => k.category === item.category);
+  const pool =
+    diff === 'hard' || diff === 'very_hard'
+      ? [...shuffleArray(sameCat), ...shuffleArray(allOther)]
+      : shuffleArray(allOther);
 
-  if (roll < 0.6) {
+  const roll = Math.random();
+  const askMeaningThreshold = diff === 'easy' ? 0.72 : diff === 'very_hard' ? 0.45 : 0.6;
+
+  if (roll < askMeaningThreshold) {
     const distractors: string[] = [];
     for (const candidate of pool) {
       if (distractors.length >= 3) break;
@@ -373,10 +465,13 @@ function buildKanjiMcq(item: N5KanjiItem): QuizQuestion {
       questionType: 'kanji',
       script: 'n5',
       category: item.category,
-      questionLabel: `Pilihan Ganda · Kanji N5 (${item.strokes} Goresan)`,
+      questionLabel: withDifficultyLabel(
+        `Pilihan Ganda · Kanji N5 (${item.strokes} Goresan)`,
+        diff
+      ),
       instruction: 'Pilih arti yang tepat untuk huruf Kanji berikut:',
       prompt: item.char,
-      promptSub: `Onyomi: ${item.onyomi} · Kunyomi: ${item.kunyomi}`,
+      promptSub: params.hideHints ? undefined : `Onyomi: ${item.onyomi} · Kunyomi: ${item.kunyomi}`,
       options,
       correctAnswer: item.meaning,
       explanation: `Kanji ${item.char} berarti "${item.meaning}" (On: ${item.onyomi}, Kun: ${item.kunyomi}). Contoh: ${ex ? `${ex.word} (${ex.reading} — ${ex.meaning})` : ''}.`,
@@ -384,7 +479,10 @@ function buildKanjiMcq(item: N5KanjiItem): QuizQuestion {
     };
   }
 
-  const ex = item.examples[0];
+  const ex =
+    (diff === 'hard' || diff === 'very_hard') && item.examples.length > 1
+      ? item.examples[Math.floor(Math.random() * item.examples.length)]
+      : item.examples[0];
   const distractors: string[] = [];
   for (const candidate of pool) {
     if (distractors.length >= 3) break;
@@ -400,10 +498,13 @@ function buildKanjiMcq(item: N5KanjiItem): QuizQuestion {
     questionType: 'kanji',
     script: 'n5',
     category: item.category,
-    questionLabel: `Pilihan Ganda · Bacaan Kanji N5 (${item.strokes} Goresan)`,
+    questionLabel: withDifficultyLabel(
+      `Pilihan Ganda · Bacaan Kanji N5 (${item.strokes} Goresan)`,
+      diff
+    ),
     instruction: 'Pilih cara baca Hiragana yang tepat untuk kata Kanji berikut:',
     prompt: ex.word,
-    promptSub: `Arti: "${ex.meaning}"`,
+    promptSub: params.hideHints ? undefined : `Arti: "${ex.meaning}"`,
     options,
     correctAnswer: ex.reading,
     explanation: `${ex.word} dibaca "${ex.reading}" yang berarti "${ex.meaning}" (Kanji ${item.char}: ${item.meaning}).`,
@@ -411,7 +512,11 @@ function buildKanjiMcq(item: N5KanjiItem): QuizQuestion {
   };
 }
 
-function buildKanjiMatchPairs(pool: N5KanjiItem[], category: string): QuizQuestion {
+function buildKanjiMatchPairs(
+  pool: N5KanjiItem[],
+  category: string,
+  diff: ConcreteDifficulty
+): QuizQuestion {
   const pairs: MatchPairItem[] = [];
   const usedLeft = new Set<string>();
   const usedRight = new Set<string>();
@@ -419,13 +524,15 @@ function buildKanjiMatchPairs(pool: N5KanjiItem[], category: string): QuizQuesti
   for (const k of shuffleArray(pool.length >= 4 ? pool : N5_KANJI_ITEMS)) {
     if (pairs.length >= 4) break;
     const ex = k.examples[0];
-    if (usedLeft.has(k.char) || usedRight.has(k.meaning)) continue;
+    const rightText =
+      diff === 'very_hard' && ex?.reading ? `${ex.reading} (${k.meaning})` : k.meaning;
+    if (usedLeft.has(k.char) || usedRight.has(rightText)) continue;
     usedLeft.add(k.char);
-    usedRight.add(k.meaning);
+    usedRight.add(rightText);
     pairs.push({
       id: k.id,
       left: k.char,
-      right: k.meaning,
+      right: rightText,
       speak: ex?.reading ?? k.char,
     });
   }
@@ -436,8 +543,8 @@ function buildKanjiMatchPairs(pool: N5KanjiItem[], category: string): QuizQuesti
     questionType: 'kanji',
     script: 'n5',
     category,
-    questionLabel: 'Match the Pairs · 103 Kanji N5',
-    instruction: 'Cocokkan huruf Kanji di sebelah kiri dengan artinya di sebelah kanan:',
+    questionLabel: withDifficultyLabel('Match the Pairs · 103 Kanji N5', diff),
+    instruction: 'Cocokkan huruf Kanji di sebelah kiri dengan arti atau bacaannya di sebelah kanan:',
     prompt: pairs.map((p) => p.left).join(' · '),
     promptSub: 'Cocokkan semua 4 pasangan Kanji',
     options: pairs.map((p) => `${p.left} = ${p.right}`),
@@ -448,12 +555,17 @@ function buildKanjiMatchPairs(pool: N5KanjiItem[], category: string): QuizQuesti
   };
 }
 
-function buildKanjiWordSelection(item: N5KanjiItem, pool: N5KanjiItem[]): QuizQuestion {
+function buildKanjiWordSelection(
+  item: N5KanjiItem,
+  pool: N5KanjiItem[],
+  diff: ConcreteDifficulty
+): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const others = shuffleArray(
-    (pool.length >= 4 ? pool : N5_KANJI_ITEMS).filter(
+    (pool.length >= params.wordChoiceCount ? pool : N5_KANJI_ITEMS).filter(
       (k) => k.id !== item.id && k.char !== item.char
     )
-  ).slice(0, 5);
+  ).slice(0, params.wordChoiceCount - 1);
 
   const choices = shuffleArray([
     { text: item.char, speak: item.examples[0]?.reading ?? item.char },
@@ -466,10 +578,13 @@ function buildKanjiWordSelection(item: N5KanjiItem, pool: N5KanjiItem[]): QuizQu
     questionType: 'kanji',
     script: 'n5',
     category: item.category,
-    questionLabel: `Word Selection · Kanji N5 (${item.strokes} Goresan)`,
-    instruction: 'Pilih huruf Kanji yang tepat untuk arti dan petunjuk bacaan berikut:',
+    questionLabel: withDifficultyLabel(
+      `Word Selection · Kanji N5 (${item.strokes} Goresan)`,
+      diff
+    ),
+    instruction: 'Pilih huruf Kanji yang tepat untuk arti berikut:',
     prompt: item.meaning,
-    promptSub: `Onyomi: ${item.onyomi} · Kunyomi: ${item.kunyomi}`,
+    promptSub: params.hideHints ? undefined : `Onyomi: ${item.onyomi} · Kunyomi: ${item.kunyomi}`,
     options: choices.map((c) => c.text),
     correctAnswer: item.char,
     explanation: `Arti "${item.meaning}" ditulis dengan Kanji ${item.char} (${item.strokes} goresan). Contoh: ${item.examples[0]?.word} (${item.examples[0]?.reading}).`,
@@ -478,13 +593,21 @@ function buildKanjiWordSelection(item: N5KanjiItem, pool: N5KanjiItem[]): QuizQu
   };
 }
 
-function buildKanjiWordBank(item: N5KanjiItem): QuizQuestion {
-  const ex = item.examples[0];
+function buildKanjiWordBank(item: N5KanjiItem, diff: ConcreteDifficulty): QuizQuestion {
+  const params = getDifficultyParams(diff);
+  const ex =
+    (diff === 'hard' || diff === 'very_hard') && item.examples.length > 1
+      ? item.examples[Math.floor(Math.random() * item.examples.length)]
+      : item.examples[0];
   const correctTokens = splitKanaMoras(ex.reading);
   const distractorMoras = shuffleArray(N5_KANJI_ITEMS.filter((k) => k.id !== item.id))
-    .slice(0, 6)
+    .slice(0, 8)
     .flatMap((k) => splitKanaMoras(k.examples[0]?.reading ?? ''));
-  const bankTokens = createBankTokens(correctTokens, distractorMoras, 3);
+  const bankTokens = createBankTokens(
+    correctTokens,
+    distractorMoras,
+    params.bankDistractors
+  );
 
   return {
     id: makeId(`q-n5k-wb-${item.id}`),
@@ -492,10 +615,10 @@ function buildKanjiWordBank(item: N5KanjiItem): QuizQuestion {
     questionType: 'kanji',
     script: 'n5',
     category: item.category,
-    questionLabel: `Word Bank · Bacaan Kanji ${item.char}`,
+    questionLabel: withDifficultyLabel(`Word Bank · Bacaan Kanji ${item.char}`, diff),
     instruction: 'Susun cara baca Hiragana yang tepat untuk kata Kanji berikut:',
     prompt: ex.word,
-    promptSub: `Arti: "${ex.meaning}"`,
+    promptSub: params.hideHints ? undefined : `Arti: "${ex.meaning}"`,
     options: bankTokens.map((t) => t.text),
     correctAnswer: ex.reading,
     explanation: `${ex.word} dibaca "${ex.reading}" (${ex.meaning}).`,
@@ -505,7 +628,12 @@ function buildKanjiWordBank(item: N5KanjiItem): QuizQuestion {
   };
 }
 
-function buildKanjiFillBlank(item: N5KanjiItem, pool: N5KanjiItem[]): QuizQuestion {
+function buildKanjiFillBlank(
+  item: N5KanjiItem,
+  pool: N5KanjiItem[],
+  diff: ConcreteDifficulty
+): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const exWithTwoOrMore =
     item.examples.find((e) => e.word.includes(item.char) && e.word.length >= 2) ?? item.examples[0];
   const word = exWithTwoOrMore.word;
@@ -527,10 +655,12 @@ function buildKanjiFillBlank(item: N5KanjiItem, pool: N5KanjiItem[]): QuizQuesti
       questionType: 'kanji',
       script: 'n5',
       category: item.category,
-      questionLabel: `Fill in the Blanks · Kata Kanji N5`,
+      questionLabel: withDifficultyLabel('Fill in the Blanks · Kata Kanji N5', diff),
       instruction: 'Pilih huruf Kanji yang tepat untuk melengkapi kata berikut:',
       prompt: `${before}(   )${after}`,
-      promptSub: `Bacaan: ${exWithTwoOrMore.reading} · Arti: "${exWithTwoOrMore.meaning}"`,
+      promptSub: params.hideHints
+        ? `Arti: "${exWithTwoOrMore.meaning}"`
+        : `Bacaan: ${exWithTwoOrMore.reading} · Arti: "${exWithTwoOrMore.meaning}"`,
       options,
       correctAnswer: item.char,
       explanation: `Kata lengkapnya adalah ${exWithTwoOrMore.word} (${exWithTwoOrMore.reading}) yang berarti "${exWithTwoOrMore.meaning}".`,
@@ -539,26 +669,27 @@ function buildKanjiFillBlank(item: N5KanjiItem, pool: N5KanjiItem[]): QuizQuesti
     };
   }
 
-  return buildKanjiMcq(item);
+  return buildKanjiMcq(item, diff);
 }
 
-function buildKanjiCompleteSentence(item: N5KanjiItem): QuizQuestion {
+function buildKanjiCompleteSentence(item: N5KanjiItem, diff: ConcreteDifficulty): QuizQuestion {
   const relatedVocab = N5_VOCAB_ITEMS.find(
     (v) => v.example && v.kanji && v.kanji.includes(item.char)
   );
   if (relatedVocab && relatedVocab.example) {
     const tokens = tokenizeJapaneseSentence(relatedVocab.example.jp);
     if (tokens.length >= 2) {
-      const splitAt = Math.max(1, tokens.length - 2);
+      const tailLen = diff === 'hard' || diff === 'very_hard' ? Math.min(3, Math.max(2, tokens.length - 1)) : 2;
+      const splitAt = Math.max(1, tokens.length - tailLen);
       const prefix = tokens.slice(0, splitAt).join(' ');
       const ending = tokens.slice(splitAt).join(' ');
       const otherEndings = N5_VOCAB_ITEMS.filter(
         (v) => v.id !== relatedVocab.id && v.example
       )
-        .slice(0, 12)
+        .slice(0, 14)
         .map((v) => {
           const t = tokenizeJapaneseSentence(v.example!.jp);
-          return t.slice(Math.max(1, t.length - 2)).join(' ');
+          return t.slice(Math.max(1, t.length - tailLen)).join(' ');
         })
         .filter((e) => e && e !== ending);
       const distractors = Array.from(new Set(shuffleArray(otherEndings))).slice(0, 3);
@@ -574,7 +705,7 @@ function buildKanjiCompleteSentence(item: N5KanjiItem): QuizQuestion {
         questionType: 'kanji',
         script: 'n5',
         category: item.category,
-        questionLabel: `Complete the Sentence · Kanji ${item.char}`,
+        questionLabel: withDifficultyLabel(`Complete the Sentence · Kanji ${item.char}`, diff),
         instruction: 'Pilih lanjutan frasa yang tepat untuk melengkapi kalimat berkanji berikut:',
         prompt: `${prefix} ＿＿＿`,
         promptSub: `Arti: "${relatedVocab.example.id}"`,
@@ -587,19 +718,24 @@ function buildKanjiCompleteSentence(item: N5KanjiItem): QuizQuestion {
     }
   }
 
-  return buildKanjiMcq(item);
+  return buildKanjiMcq(item, diff);
 }
 
-function buildKanjiSentenceTranslation(item: N5KanjiItem): QuizQuestion {
+function buildKanjiSentenceTranslation(item: N5KanjiItem, diff: ConcreteDifficulty): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const relatedVocab = N5_VOCAB_ITEMS.find(
     (v) => v.example && v.kanji && v.kanji.includes(item.char)
   );
   if (relatedVocab && relatedVocab.example) {
     const correctTokens = tokenizeIndonesianSentence(relatedVocab.example.id);
     const distractorWords = N5_VOCAB_ITEMS.filter((v) => v.id !== relatedVocab.id && v.example)
-      .slice(0, 14)
+      .slice(0, 16)
       .flatMap((v) => tokenizeIndonesianSentence(v.example!.id));
-    const bankTokens = createBankTokens(correctTokens, distractorWords, 3);
+    const bankTokens = createBankTokens(
+      correctTokens,
+      distractorWords,
+      params.bankDistractors
+    );
 
     return {
       id: makeId(`q-n5k-st-${item.id}`),
@@ -607,10 +743,10 @@ function buildKanjiSentenceTranslation(item: N5KanjiItem): QuizQuestion {
       questionType: 'kanji',
       script: 'n5',
       category: item.category,
-      questionLabel: `Sentence Translation · Kanji ${item.char}`,
+      questionLabel: withDifficultyLabel(`Sentence Translation · Kanji ${item.char}`, diff),
       instruction: 'Susun terjemahan bahasa Indonesia dari kalimat Kanji berikut:',
       prompt: relatedVocab.example.jp,
-      promptSub: `Bacaan: ${relatedVocab.example.romaji}`,
+      promptSub: params.hideHints ? undefined : `Bacaan: ${relatedVocab.example.romaji}`,
       options: bankTokens.map((t) => t.text),
       correctAnswer: correctTokens.join(' '),
       explanation: `"${relatedVocab.example.jp}" berarti "${relatedVocab.example.id}" (Kanji ${item.char}: ${item.meaning}).`,
@@ -623,9 +759,13 @@ function buildKanjiSentenceTranslation(item: N5KanjiItem): QuizQuestion {
   const ex = item.examples[0];
   const correctTokens = tokenizeIndonesianSentence(ex.meaning);
   const distractorWords = N5_KANJI_ITEMS.filter((k) => k.id !== item.id)
-    .slice(0, 12)
+    .slice(0, 14)
     .flatMap((k) => tokenizeIndonesianSentence(k.meaning));
-  const bankTokens = createBankTokens(correctTokens, distractorWords, 3);
+  const bankTokens = createBankTokens(
+    correctTokens,
+    distractorWords,
+    params.bankDistractors
+  );
 
   return {
     id: makeId(`q-n5k-st-${item.id}`),
@@ -633,10 +773,10 @@ function buildKanjiSentenceTranslation(item: N5KanjiItem): QuizQuestion {
     questionType: 'kanji',
     script: 'n5',
     category: item.category,
-    questionLabel: `Sentence Translation · Kata Kanji ${item.char}`,
+    questionLabel: withDifficultyLabel(`Sentence Translation · Kata Kanji ${item.char}`, diff),
     instruction: 'Susun arti bahasa Indonesia yang tepat dari kata Kanji berikut:',
     prompt: ex.word,
-    promptSub: `Bacaan: ${ex.reading}`,
+    promptSub: params.hideHints ? undefined : `Bacaan: ${ex.reading}`,
     options: bankTokens.map((t) => t.text),
     correctAnswer: correctTokens.join(' '),
     explanation: `${ex.word} (${ex.reading}) berarti "${ex.meaning}".`,
@@ -650,7 +790,16 @@ function buildKanjiSentenceTranslation(item: N5KanjiItem): QuizQuestion {
 // 3. BUNPOU JLPT N5 BUILDERS (7 FORMATS)
 // ==========================================
 
-function buildGrammarMcq(item: N5GrammarItem): QuizQuestion {
+function pickGrammarExample(item: N5GrammarItem, diff: ConcreteDifficulty) {
+  if (diff === 'hard' || diff === 'very_hard') {
+    const sorted = [...item.examples].sort((a, b) => b.jp.length - a.jp.length);
+    return sorted[0] ?? item.examples[0];
+  }
+  return item.examples[Math.floor(Math.random() * item.examples.length)] ?? item.examples[0];
+}
+
+function buildGrammarMcq(item: N5GrammarItem, diff: ConcreteDifficulty): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const promptItem =
     item.quizItems[Math.floor(Math.random() * item.quizItems.length)] ?? item.quizItems[0];
   const options = shuffleArray([promptItem.correct, ...promptItem.distractors]);
@@ -661,18 +810,19 @@ function buildGrammarMcq(item: N5GrammarItem): QuizQuestion {
     questionType: 'bunpou',
     script: 'n5',
     category: item.category,
-    questionLabel: `Pilihan Ganda · ${item.title}`,
+    questionLabel: withDifficultyLabel(`Pilihan Ganda · ${item.title}`, diff),
     instruction: 'Pilih kata atau partikel yang tepat untuk melengkapi kalimat:',
     prompt: promptItem.sentenceWithBlank,
-    promptSub: `Arti: "${promptItem.translation}"`,
+    promptSub: params.hideHints ? undefined : `Arti: "${promptItem.translation}"`,
     options,
     correctAnswer: promptItem.correct,
-    explanation: `${promptItem.note} Pola: ${item.pattern} (${item.structure}).`,
+    explanation: `${promptItem.note} Arti: "${promptItem.translation}". Pola: ${item.pattern} (${item.structure}).`,
     speakText: promptItem.sentenceWithBlank.replace(/\(\s*\)/g, promptItem.correct),
   };
 }
 
-function buildGrammarFillBlank(item: N5GrammarItem): QuizQuestion {
+function buildGrammarFillBlank(item: N5GrammarItem, diff: ConcreteDifficulty): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const promptItem =
     item.quizItems[Math.floor(Math.random() * item.quizItems.length)] ?? item.quizItems[0];
   const options = shuffleArray([promptItem.correct, ...promptItem.distractors]);
@@ -689,24 +839,27 @@ function buildGrammarFillBlank(item: N5GrammarItem): QuizQuestion {
     questionType: 'bunpou',
     script: 'n5',
     category: item.category,
-    questionLabel: `Fill in the Blanks · ${item.pattern}`,
+    questionLabel: withDifficultyLabel(`Fill in the Blanks · ${item.pattern}`, diff),
     instruction: 'Ketuk kepingan kata/partikel yang tepat untuk mengisi bagian kosong di kalimat:',
     prompt: promptItem.sentenceWithBlank,
-    promptSub: `Arti: "${promptItem.translation}"`,
+    promptSub: params.hideHints ? undefined : `Arti: "${promptItem.translation}"`,
     options,
     correctAnswer: promptItem.correct,
-    explanation: `${promptItem.note} Pola: ${item.pattern} (${item.structure}).`,
+    explanation: `${promptItem.note} Arti: "${promptItem.translation}". Pola: ${item.pattern} (${item.structure}).`,
     speakText: promptItem.sentenceWithBlank.replace(/\(\s*\)/g, promptItem.correct),
     sentenceParts,
   };
 }
 
-function buildGrammarMatchPairs(pool: N5GrammarItem[], category: string): QuizQuestion {
+function buildGrammarMatchPairs(
+  pool: N5GrammarItem[],
+  category: string,
+  diff: ConcreteDifficulty
+): QuizQuestion {
   const pairs: MatchPairItem[] = [];
   const usedLeft = new Set<string>();
   const usedRight = new Set<string>();
 
-  // First try pairing 4 distinct examples from active Bunpou pool
   const exampleBank = shuffleArray(
     pool.flatMap((g) =>
       g.examples.map((ex, idx) => ({
@@ -730,7 +883,6 @@ function buildGrammarMatchPairs(pool: N5GrammarItem[], category: string): QuizQu
     });
   }
 
-  // Fallback to pattern <-> title if filtered pool had < 4 distinct examples
   if (pairs.length < 4) {
     pairs.length = 0;
     usedLeft.clear();
@@ -755,7 +907,7 @@ function buildGrammarMatchPairs(pool: N5GrammarItem[], category: string): QuizQu
     questionType: 'bunpou',
     script: 'n5',
     category,
-    questionLabel: 'Match the Pairs · Bunpou JLPT N5',
+    questionLabel: withDifficultyLabel('Match the Pairs · Bunpou JLPT N5', diff),
     instruction: 'Pasangkan kalimat/pola Bunpou di kiri dengan arti yang sesuai di kanan:',
     prompt: pairs.map((p) => p.left).join(' · '),
     promptSub: 'Cocokkan 4 pasangan tata bahasa',
@@ -767,12 +919,15 @@ function buildGrammarMatchPairs(pool: N5GrammarItem[], category: string): QuizQu
   };
 }
 
-function buildGrammarWordSelection(item: N5GrammarItem): QuizQuestion {
-  const targetEx =
-    item.examples[Math.floor(Math.random() * item.examples.length)] ?? item.examples[0];
+function buildGrammarWordSelection(
+  item: N5GrammarItem,
+  diff: ConcreteDifficulty
+): QuizQuestion {
+  const params = getDifficultyParams(diff);
+  const targetEx = pickGrammarExample(item, diff);
   const others = shuffleArray(
     N5_GRAMMAR_ITEMS.filter((g) => g.id !== item.id).map((g) => g.examples[0])
-  ).slice(0, 3);
+  ).slice(0, params.wordChoiceCount - 1);
 
   const choices = shuffleArray([
     { text: targetEx.jp, speak: targetEx.jp },
@@ -785,10 +940,10 @@ function buildGrammarWordSelection(item: N5GrammarItem): QuizQuestion {
     questionType: 'bunpou',
     script: 'n5',
     category: item.category,
-    questionLabel: `Word Selection · Bunpou ${item.pattern}`,
+    questionLabel: withDifficultyLabel(`Word Selection · Bunpou ${item.pattern}`, diff),
     instruction: 'Pilih kalimat bahasa Jepang dengan struktur tata bahasa yang tepat untuk arti ini:',
     prompt: targetEx.id,
-    promptSub: `Pola: ${item.pattern} (${item.title})`,
+    promptSub: params.hideHints ? undefined : `Pola: ${item.pattern} (${item.title})`,
     options: choices.map((c) => c.text),
     correctAnswer: targetEx.jp,
     explanation: `"${targetEx.id}" menggunakan pola ${item.pattern}: ${targetEx.jp} (${targetEx.romaji}).`,
@@ -797,14 +952,21 @@ function buildGrammarWordSelection(item: N5GrammarItem): QuizQuestion {
   };
 }
 
-function buildGrammarWordBank(item: N5GrammarItem): QuizQuestion {
-  const ex =
-    item.examples[Math.floor(Math.random() * item.examples.length)] ?? item.examples[0];
+function buildGrammarWordBank(
+  item: N5GrammarItem,
+  diff: ConcreteDifficulty
+): QuizQuestion {
+  const params = getDifficultyParams(diff);
+  const ex = pickGrammarExample(item, diff);
   const correctTokens = tokenizeJapaneseSentence(ex.jp);
   const distractorTokens = shuffleArray(N5_GRAMMAR_ITEMS.filter((g) => g.id !== item.id))
-    .slice(0, 6)
+    .slice(0, 8)
     .flatMap((g) => tokenizeJapaneseSentence(g.examples[0].jp));
-  const bankTokens = createBankTokens(correctTokens, distractorTokens, 3);
+  const bankTokens = createBankTokens(
+    correctTokens,
+    distractorTokens,
+    params.bankDistractors
+  );
 
   return {
     id: makeId(`q-n5g-wb-${item.id}`),
@@ -812,10 +974,10 @@ function buildGrammarWordBank(item: N5GrammarItem): QuizQuestion {
     questionType: 'bunpou',
     script: 'n5',
     category: item.category,
-    questionLabel: `Word Bank / Sentence Building · ${item.pattern}`,
+    questionLabel: withDifficultyLabel(`Word Bank / Sentence Building · ${item.pattern}`, diff),
     instruction: 'Susun kalimat bahasa Jepang berikut menggunakan blok kata dan partikel:',
     prompt: ex.id,
-    promptSub: `Pola tata bahasa: ${item.pattern}`,
+    promptSub: params.hideHints ? undefined : `Pola tata bahasa: ${item.pattern}`,
     options: bankTokens.map((t) => t.text),
     correctAnswer: correctTokens.join(' '),
     explanation: `Susunan benar: ${ex.jp} (${ex.romaji}). ${item.explanation}`,
@@ -825,20 +987,23 @@ function buildGrammarWordBank(item: N5GrammarItem): QuizQuestion {
   };
 }
 
-function buildGrammarCompleteSentence(item: N5GrammarItem): QuizQuestion {
-  const ex =
-    item.examples[Math.floor(Math.random() * item.examples.length)] ?? item.examples[0];
+function buildGrammarCompleteSentence(
+  item: N5GrammarItem,
+  diff: ConcreteDifficulty
+): QuizQuestion {
+  const ex = pickGrammarExample(item, diff);
   const tokens = tokenizeJapaneseSentence(ex.jp);
 
   if (tokens.length >= 2) {
-    const splitAt = Math.max(1, tokens.length - 2);
+    const tailLen = diff === 'hard' || diff === 'very_hard' ? Math.min(3, Math.max(2, tokens.length - 1)) : 2;
+    const splitAt = Math.max(1, tokens.length - tailLen);
     const prefix = tokens.slice(0, splitAt).join(' ');
     const ending = tokens.slice(splitAt).join(' ');
 
     const otherEndings = shuffleArray(N5_GRAMMAR_ITEMS.filter((g) => g.id !== item.id))
       .map((g) => {
         const t = tokenizeJapaneseSentence(g.examples[0].jp);
-        return t.slice(Math.max(1, t.length - 2)).join(' ');
+        return t.slice(Math.max(1, t.length - tailLen)).join(' ');
       })
       .filter((e) => e && e !== ending);
 
@@ -855,7 +1020,7 @@ function buildGrammarCompleteSentence(item: N5GrammarItem): QuizQuestion {
       questionType: 'bunpou',
       script: 'n5',
       category: item.category,
-      questionLabel: `Complete the Sentence · ${item.pattern}`,
+      questionLabel: withDifficultyLabel(`Complete the Sentence · ${item.pattern}`, diff),
       instruction: 'Pilih kelanjutan kalimat yang tepat sesuai pola tata bahasa & arti:',
       prompt: `${prefix} ＿＿＿`,
       promptSub: `Target arti: "${ex.id}"`,
@@ -867,17 +1032,24 @@ function buildGrammarCompleteSentence(item: N5GrammarItem): QuizQuestion {
     };
   }
 
-  return buildGrammarFillBlank(item);
+  return buildGrammarFillBlank(item, diff);
 }
 
-function buildGrammarSentenceTranslation(item: N5GrammarItem): QuizQuestion {
-  const ex =
-    item.examples[Math.floor(Math.random() * item.examples.length)] ?? item.examples[0];
+function buildGrammarSentenceTranslation(
+  item: N5GrammarItem,
+  diff: ConcreteDifficulty
+): QuizQuestion {
+  const params = getDifficultyParams(diff);
+  const ex = pickGrammarExample(item, diff);
   const correctTokens = tokenizeIndonesianSentence(ex.id);
   const distractorWords = shuffleArray(N5_GRAMMAR_ITEMS.filter((g) => g.id !== item.id))
-    .slice(0, 10)
+    .slice(0, 12)
     .flatMap((g) => tokenizeIndonesianSentence(g.examples[0].id));
-  const bankTokens: BankToken[] = createBankTokens(correctTokens, distractorWords, 3);
+  const bankTokens: BankToken[] = createBankTokens(
+    correctTokens,
+    distractorWords,
+    params.bankDistractors
+  );
 
   return {
     id: makeId(`q-n5g-st-${item.id}`),
@@ -885,10 +1057,10 @@ function buildGrammarSentenceTranslation(item: N5GrammarItem): QuizQuestion {
     questionType: 'bunpou',
     script: 'n5',
     category: item.category,
-    questionLabel: `Sentence Translation · ${item.pattern}`,
+    questionLabel: withDifficultyLabel(`Sentence Translation · ${item.pattern}`, diff),
     instruction: 'Susun terjemahan bahasa Indonesia dari kalimat Bunpou berikut:',
     prompt: ex.jp,
-    promptSub: `Bacaan: ${ex.romaji}`,
+    promptSub: params.hideHints ? undefined : `Bacaan: ${ex.romaji}`,
     options: bankTokens.map((t) => t.text),
     correctAnswer: correctTokens.join(' '),
     explanation: `"${ex.jp}" (${ex.romaji}) berarti "${ex.id}". Pola: ${item.pattern}.`,
@@ -920,14 +1092,45 @@ export class N5DeckGenerator {
 
   private refillDecks() {
     const cat = this.config.category;
-    const vocabFiltered =
+    const diff = normalizeDifficulty(this.config.difficulty);
+
+    const vocabBase =
       cat === 'all' ? N5_VOCAB_ITEMS : N5_VOCAB_ITEMS.filter((v) => v.category === cat);
-    this.vocabPool = vocabFiltered.length >= 4 ? vocabFiltered : N5_VOCAB_ITEMS;
+    const vocabCatSafe = vocabBase.length >= 4 ? vocabBase : N5_VOCAB_ITEMS;
+    let vocabTier = vocabCatSafe;
+    if (diff === 'easy') {
+      const easySub = vocabCatSafe.filter((v) => !v.kanji || v.kana.length <= 4);
+      if (easySub.length >= 6) vocabTier = easySub;
+    } else if (diff === 'hard') {
+      const hardSub = vocabCatSafe.filter((v) => Boolean(v.kanji) || v.kana.length >= 4);
+      if (hardSub.length >= 6) vocabTier = hardSub;
+    } else if (diff === 'very_hard') {
+      const vhSub = vocabCatSafe.filter(
+        (v) => (Boolean(v.kanji) && Boolean(v.example)) || v.kana.length >= 5
+      );
+      if (vhSub.length >= 6) vocabTier = vhSub;
+    }
+    this.vocabPool = vocabTier;
     this.vocabDeck = shuffleArray(this.vocabPool);
 
-    const kanjiFiltered =
+    const kanjiBase =
       cat === 'all' ? N5_KANJI_ITEMS : N5_KANJI_ITEMS.filter((k) => k.category === cat);
-    this.kanjiPool = kanjiFiltered.length >= 4 ? kanjiFiltered : N5_KANJI_ITEMS;
+    const kanjiCatSafe = kanjiBase.length >= 4 ? kanjiBase : N5_KANJI_ITEMS;
+    let kanjiTier = kanjiCatSafe;
+    if (diff === 'easy') {
+      const easyK = kanjiCatSafe.filter((k) => k.strokes <= 5);
+      if (easyK.length >= 4) kanjiTier = easyK;
+    } else if (diff === 'medium') {
+      const medK = kanjiCatSafe.filter((k) => k.strokes >= 4 && k.strokes <= 8);
+      if (medK.length >= 4) kanjiTier = medK;
+    } else if (diff === 'hard') {
+      const hardK = kanjiCatSafe.filter((k) => k.strokes >= 6);
+      if (hardK.length >= 4) kanjiTier = hardK;
+    } else if (diff === 'very_hard') {
+      const vhK = kanjiCatSafe.filter((k) => k.strokes >= 8);
+      if (vhK.length >= 4) kanjiTier = vhK;
+    }
+    this.kanjiPool = kanjiTier;
     this.kanjiDeck = shuffleArray(this.kanjiPool);
 
     const customIds = this.config.selectedGrammarIds;
@@ -939,7 +1142,21 @@ export class N5DeckGenerator {
     } else {
       const byCat =
         cat === 'all' ? N5_GRAMMAR_ITEMS : N5_GRAMMAR_ITEMS.filter((g) => g.category === cat);
-      grammarFiltered = byCat.length >= 1 ? byCat : N5_GRAMMAR_ITEMS;
+      const safeCat = byCat.length >= 1 ? byCat : N5_GRAMMAR_ITEMS;
+      let grammarTier = safeCat;
+      if (cat === 'all') {
+        if (diff === 'easy') {
+          const easyG = safeCat.filter((g) => g.category === 'partikel' || g.id <= 'g015');
+          if (easyG.length >= 4) grammarTier = easyG;
+        } else if (diff === 'hard') {
+          const hardG = safeCat.filter((g) => g.category === 'konjugasi' || g.id >= 'g014');
+          if (hardG.length >= 4) grammarTier = hardG;
+        } else if (diff === 'very_hard') {
+          const vhG = safeCat.filter((g) => g.id >= 'g022');
+          if (vhG.length >= 4) grammarTier = vhG;
+        }
+      }
+      grammarFiltered = grammarTier;
     }
     this.grammarPool = grammarFiltered;
     this.grammarDeck = shuffleArray(grammarFiltered);
@@ -948,85 +1165,87 @@ export class N5DeckGenerator {
   public nextQuestion(): QuizQuestion {
     const mod = this.config.module ?? 'n5_vocab';
     const enabledFormats = normalizeExerciseFormats(this.config.exerciseFormats);
+    const configuredDiff = normalizeDifficulty(this.config.difficulty);
     let q: QuizQuestion | null = null;
 
     for (let attempt = 0; attempt < 4; attempt++) {
-      const chosenFormat = pickNextFormat(enabledFormats, this.lastFormat);
+      const diff = resolveQuestionDifficulty(configuredDiff);
+      const chosenFormat = pickNextFormat(enabledFormats, this.lastFormat, diff);
 
       if (mod === 'n5_kanji') {
         if (this.kanjiDeck.length === 0) this.kanjiDeck = shuffleArray(this.kanjiPool);
         const item = this.kanjiDeck.pop()!;
         switch (chosenFormat) {
           case 'match_pairs':
-            q = buildKanjiMatchPairs(this.kanjiPool, this.config.category);
+            q = buildKanjiMatchPairs(this.kanjiPool, this.config.category, diff);
             break;
           case 'word_selection':
-            q = buildKanjiWordSelection(item, this.kanjiPool);
+            q = buildKanjiWordSelection(item, this.kanjiPool, diff);
             break;
           case 'word_bank':
-            q = buildKanjiWordBank(item);
+            q = buildKanjiWordBank(item, diff);
             break;
           case 'fill_blank':
-            q = buildKanjiFillBlank(item, this.kanjiPool);
+            q = buildKanjiFillBlank(item, this.kanjiPool, diff);
             break;
           case 'complete_sentence':
-            q = buildKanjiCompleteSentence(item);
+            q = buildKanjiCompleteSentence(item, diff);
             break;
           case 'sentence_translation':
-            q = buildKanjiSentenceTranslation(item);
+            q = buildKanjiSentenceTranslation(item, diff);
             break;
           default:
-            q = buildKanjiMcq(item);
+            q = buildKanjiMcq(item, diff);
         }
       } else if (mod === 'n5_bunpou') {
         if (this.grammarDeck.length === 0) this.grammarDeck = shuffleArray(this.grammarPool);
         const item = this.grammarDeck.pop()!;
         switch (chosenFormat) {
           case 'match_pairs':
-            q = buildGrammarMatchPairs(this.grammarPool, this.config.category);
+            q = buildGrammarMatchPairs(this.grammarPool, this.config.category, diff);
             break;
           case 'word_selection':
-            q = buildGrammarWordSelection(item);
+            q = buildGrammarWordSelection(item, diff);
             break;
           case 'word_bank':
-            q = buildGrammarWordBank(item);
+            q = buildGrammarWordBank(item, diff);
             break;
           case 'fill_blank':
-            q = buildGrammarFillBlank(item);
+            q = buildGrammarFillBlank(item, diff);
             break;
           case 'complete_sentence':
-            q = buildGrammarCompleteSentence(item);
+            q = buildGrammarCompleteSentence(item, diff);
             break;
           case 'sentence_translation':
-            q = buildGrammarSentenceTranslation(item);
+            q = buildGrammarSentenceTranslation(item, diff);
             break;
           default:
-            q = buildGrammarMcq(item);
+            q = buildGrammarMcq(item, diff);
         }
       } else {
         if (this.vocabDeck.length === 0) this.vocabDeck = shuffleArray(this.vocabPool);
         const item = this.vocabDeck.pop()!;
         switch (chosenFormat) {
           case 'match_pairs':
-            q = buildVocabMatchPairs(this.vocabPool, this.config.category);
+            q = buildVocabMatchPairs(this.vocabPool, this.config.category, diff);
             break;
           case 'word_selection':
-            q = buildVocabWordSelection(item, this.vocabPool);
+            q = buildVocabWordSelection(item, this.vocabPool, diff);
             break;
           case 'word_bank':
-            q = buildVocabWordBank(item, this.vocabPool);
+            q = buildVocabWordBank(item, this.vocabPool, diff);
             break;
           case 'fill_blank':
-            q = buildVocabFillBlank(item, this.vocabPool);
+            q = buildVocabFillBlank(item, this.vocabPool, diff);
             break;
           case 'complete_sentence':
-            q = buildVocabCompleteSentence(item, this.vocabPool);
+            q = buildVocabCompleteSentence(item, this.vocabPool, diff);
             break;
           case 'sentence_translation':
-            q = buildVocabSentenceTranslation(item, this.vocabPool);
+            q = buildVocabSentenceTranslation(item, this.vocabPool, diff);
             break;
           default:
-            q = buildVocabMcq(item);
+            q = buildVocabMcq(item, diff);
         }
       }
 

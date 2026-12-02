@@ -10,7 +10,8 @@ import {
   Volume2,
   XCircle,
 } from 'lucide-react';
-import { QuizSessionSummary } from '@/lib/cookie-session';
+import { QuizSessionSummary, normalizeDifficulty } from '@/lib/cookie-session';
+import { DIFFICULTY_META } from '@/lib/quiz-engine';
 import { useSpeechSupported, speakJapanese } from '@/lib/speech';
 
 interface QuizResultsProps {
@@ -78,7 +79,8 @@ export default function QuizResults({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
             <p className="text-xs sm:text-sm font-medium text-[#D9381E]">
-              Hasil Sesi Latihan · {summary.config.durationMinutes} Menit
+              Hasil Sesi Latihan · {summary.config.durationMinutes} Menit · Level{' '}
+              {DIFFICULTY_META[normalizeDifficulty(summary.config.difficulty)].shortLabel}
             </p>
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#18181B]">
               Skor Akhir: <span className="tabular-nums">{summary.score}%</span>

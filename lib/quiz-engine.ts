@@ -12,6 +12,8 @@ import {
   ALL_EXERCISE_FORMATS,
   ExerciseFormat,
   QuizConfig,
+  QuizDifficulty,
+  normalizeDifficulty,
   normalizeExerciseFormats,
 } from './cookie-session';
 
@@ -99,6 +101,103 @@ export const EXERCISE_FORMAT_META: Record<
   },
 };
 
+export const DIFFICULTY_META: Record<
+  QuizDifficulty,
+  { label: string; shortLabel: string; desc: string }
+> = {
+  mixed: {
+    label: 'Campur (Semua Level)',
+    shortLabel: 'Campur',
+    desc: 'Kombinasi acak soal mudah hingga sangat sulit dalam satu sesi.',
+  },
+  easy: {
+    label: 'Mudah',
+    shortLabel: 'Mudah',
+    desc: 'Materi dasar populer, opsi pembeda jelas, dengan petunjuk bacaan.',
+  },
+  medium: {
+    label: 'Sedang',
+    shortLabel: 'Sedang',
+    desc: 'Variasi materi dasar hingga menengah dengan pengecoh seimbang.',
+  },
+  hard: {
+    label: 'Sulit',
+    shortLabel: 'Sulit',
+    desc: 'Karakter/kanji mirip, minim petunjuk romaji, dan lebih banyak pengecoh.',
+  },
+  very_hard: {
+    label: 'Sangat Sulit',
+    shortLabel: 'Sangat Sulit',
+    desc: 'Tanpa bantuan romaji, pengecoh sangat mirip, dan blok susunan ekstra.',
+  },
+};
+
+export type ConcreteDifficulty = Exclude<QuizDifficulty, 'mixed'>;
+
+export interface DifficultyParams {
+  difficulty: ConcreteDifficulty;
+  wordChoiceCount: number;
+  bankDistractors: number;
+  hideHints: boolean;
+  confusableLimit: number;
+}
+
+export function resolveQuestionDifficulty(
+  configured?: QuizDifficulty
+): ConcreteDifficulty {
+  const norm = normalizeDifficulty(configured);
+  if (norm !== 'mixed') return norm;
+  const r = Math.random();
+  if (r < 0.25) return 'easy';
+  if (r < 0.6) return 'medium';
+  if (r < 0.85) return 'hard';
+  return 'very_hard';
+}
+
+export function getDifficultyParams(diff: ConcreteDifficulty): DifficultyParams {
+  switch (diff) {
+    case 'easy':
+      return {
+        difficulty: 'easy',
+        wordChoiceCount: 4,
+        bankDistractors: 2,
+        hideHints: false,
+        confusableLimit: 0,
+      };
+    case 'medium':
+      return {
+        difficulty: 'medium',
+        wordChoiceCount: 4,
+        bankDistractors: 3,
+        hideHints: false,
+        confusableLimit: 1,
+      };
+    case 'hard':
+      return {
+        difficulty: 'hard',
+        wordChoiceCount: 6,
+        bankDistractors: 4,
+        hideHints: true,
+        confusableLimit: 2,
+      };
+    case 'very_hard':
+      return {
+        difficulty: 'very_hard',
+        wordChoiceCount: 6,
+        bankDistractors: 5,
+        hideHints: true,
+        confusableLimit: 3,
+      };
+  }
+}
+
+export function withDifficultyLabel(
+  baseLabel: string,
+  difficulty: ConcreteDifficulty
+): string {
+  return `${baseLabel} · ${DIFFICULTY_META[difficulty].shortLabel}`;
+}
+
 export function shuffleArray<T>(items: T[]): T[] {
   const arr = [...items];
   for (let i = arr.length - 1; i > 0; i--) {
@@ -108,17 +207,44 @@ export function shuffleArray<T>(items: T[]): T[] {
   return arr;
 }
 
+const EASY_LEANING_FORMATS = new Set<ExerciseFormat>([
+  'multiple_choice',
+  'word_selection',
+  'match_pairs',
+]);
+const HARD_LEANING_FORMATS = new Set<ExerciseFormat>([
+  'word_bank',
+  'fill_blank',
+  'complete_sentence',
+  'sentence_translation',
+]);
+
 export function pickNextFormat(
   enabledFormats: ExerciseFormat[] | undefined,
-  lastFormat: ExerciseFormat | null
+  lastFormat: ExerciseFormat | null,
+  difficulty: QuizDifficulty = 'mixed'
 ): ExerciseFormat {
   const pool = normalizeExerciseFormats(enabledFormats);
   if (pool.length === 1) return pool[0];
-  if (lastFormat && pool.length >= 2 && Math.random() < 0.78) {
-    const filtered = pool.filter((f) => f !== lastFormat);
+
+  let candidatePool = pool;
+  if (difficulty === 'easy') {
+    const easySub = pool.filter((f) => EASY_LEANING_FORMATS.has(f));
+    if (easySub.length > 0 && Math.random() < 0.7) {
+      candidatePool = easySub;
+    }
+  } else if (difficulty === 'hard' || difficulty === 'very_hard') {
+    const hardSub = pool.filter((f) => HARD_LEANING_FORMATS.has(f));
+    if (hardSub.length > 0 && Math.random() < (difficulty === 'very_hard' ? 0.75 : 0.62)) {
+      candidatePool = hardSub;
+    }
+  }
+
+  if (lastFormat && candidatePool.length >= 2 && Math.random() < 0.78) {
+    const filtered = candidatePool.filter((f) => f !== lastFormat);
     return filtered[Math.floor(Math.random() * filtered.length)];
   }
-  return pool[Math.floor(Math.random() * pool.length)];
+  return candidatePool[Math.floor(Math.random() * candidatePool.length)];
 }
 
 const SMALL_COMBINE = new Set([
@@ -228,6 +354,35 @@ function getAllKanaPool(config: QuizConfig): KanaItem[] {
 
   if (config.category !== 'all' && config.category !== 'special') {
     items = items.filter((item) => item.category === config.category);
+  } else if (config.category === 'all') {
+    const diff = normalizeDifficulty(config.difficulty);
+    let tierPool: KanaItem[] = items;
+    if (diff === 'easy') {
+      tierPool = items.filter((item) => item.category === 'basic');
+    } else if (diff === 'medium') {
+      tierPool = items.filter(
+        (item) =>
+          item.category === 'basic' ||
+          item.category === 'dakuten' ||
+          item.category === 'handakuten'
+      );
+    } else if (diff === 'hard') {
+      tierPool = items.filter(
+        (item) =>
+          item.category === 'dakuten' ||
+          item.category === 'handakuten' ||
+          item.category === 'yoon'
+      );
+    } else if (diff === 'very_hard') {
+      tierPool = items.filter(
+        (item) =>
+          item.category === 'yoon' ||
+          (Array.isArray(item.confusables) && item.confusables.length > 0)
+      );
+    }
+    if (tierPool.length >= 6) {
+      items = tierPool;
+    }
   }
   return items;
 }
@@ -243,6 +398,22 @@ function getWordPool(config: QuizConfig): KanaWord[] {
       words = filtered;
     }
   }
+
+  const diff = normalizeDifficulty(config.difficulty);
+  if (diff === 'easy') {
+    const easyWords = words.filter((w) => splitKanaMoras(w.kana).length <= 3);
+    if (easyWords.length >= 4) words = easyWords;
+  } else if (diff === 'hard' || diff === 'very_hard') {
+    const hardWords = words.filter(
+      (w) =>
+        splitKanaMoras(w.kana).length >= 3 ||
+        w.category === 'yoon' ||
+        w.category === 'special' ||
+        w.category === 'dakuten'
+    );
+    if (hardWords.length >= 4) words = hardWords;
+  }
+
   return words;
 }
 
@@ -265,6 +436,16 @@ function getSentencePool(config: QuizConfig): KanaSentence[] {
       sentences = filtered;
     }
   }
+
+  const diff = normalizeDifficulty(config.difficulty);
+  if (diff === 'easy') {
+    const shortSents = sentences.filter((s) => tokenizeJapaneseSentence(s.kana).length <= 4);
+    if (shortSents.length >= 3) sentences = shortSents;
+  } else if (diff === 'hard' || diff === 'very_hard') {
+    const longSents = sentences.filter((s) => tokenizeJapaneseSentence(s.kana).length >= 4);
+    if (longSents.length >= 3) sentences = longSents;
+  }
+
   return sentences;
 }
 
@@ -272,7 +453,12 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function buildCharMcqQuestion(item: KanaItem, allItems: KanaItem[]): QuizQuestion {
+function buildCharMcqQuestion(
+  item: KanaItem,
+  allItems: KanaItem[],
+  diff: ConcreteDifficulty
+): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const scriptName = item.script === 'hiragana' ? 'Hiragana' : 'Katakana';
   const categoryName =
     item.category === 'basic'
@@ -283,7 +469,9 @@ function buildCharMcqQuestion(item: KanaItem, allItems: KanaItem[]): QuizQuestio
           ? 'Handakuten'
           : 'Yōon';
 
-  const isKanaToRomaji = Math.random() < 0.7;
+  const kanaToRomajiProb =
+    diff === 'easy' ? 0.88 : diff === 'medium' ? 0.68 : diff === 'hard' ? 0.5 : 0.35;
+  const isKanaToRomaji = Math.random() < kanaToRomajiProb;
 
   if (isKanaToRomaji) {
     const candidatePool = allItems.filter(
@@ -291,15 +479,26 @@ function buildCharMcqQuestion(item: KanaItem, allItems: KanaItem[]): QuizQuestio
     );
     const distractors: string[] = [];
 
-    if (item.confusables) {
+    if (item.confusables && params.confusableLimit > 0) {
       for (const c of shuffleArray(item.confusables)) {
-        if (c !== item.romaji && !distractors.includes(c) && distractors.length < 2) {
+        if (
+          c !== item.romaji &&
+          !distractors.includes(c) &&
+          distractors.length < params.confusableLimit
+        ) {
           distractors.push(c);
         }
       }
     }
 
-    for (const candidate of shuffleArray(candidatePool)) {
+    const filteredNonConfusable =
+      diff === 'easy' && item.confusables
+        ? candidatePool.filter((c) => !item.confusables?.includes(c.romaji))
+        : candidatePool;
+
+    for (const candidate of shuffleArray(
+      filteredNonConfusable.length >= 3 ? filteredNonConfusable : candidatePool
+    )) {
       if (distractors.length >= 3) break;
       if (!distractors.includes(candidate.romaji)) {
         distractors.push(candidate.romaji);
@@ -313,7 +512,7 @@ function buildCharMcqQuestion(item: KanaItem, allItems: KanaItem[]): QuizQuestio
       questionType: 'char',
       script: item.script,
       category: item.category,
-      questionLabel: `Pilihan Ganda · ${scriptName} · ${categoryName}`,
+      questionLabel: withDifficultyLabel(`Pilihan Ganda · ${scriptName} · ${categoryName}`, diff),
       instruction: 'Pilih bacaan romaji yang tepat untuk huruf berikut:',
       prompt: item.char,
       options,
@@ -328,10 +527,14 @@ function buildCharMcqQuestion(item: KanaItem, allItems: KanaItem[]): QuizQuestio
   );
   const distractors: string[] = [];
 
-  if (item.confusables) {
+  if (item.confusables && params.confusableLimit > 0) {
     for (const confRomaji of shuffleArray(item.confusables)) {
       const match = sameScriptPool.find((x) => x.romaji === confRomaji);
-      if (match && !distractors.includes(match.char) && distractors.length < 2) {
+      if (
+        match &&
+        !distractors.includes(match.char) &&
+        distractors.length < params.confusableLimit
+      ) {
         distractors.push(match.char);
       }
     }
@@ -351,7 +554,7 @@ function buildCharMcqQuestion(item: KanaItem, allItems: KanaItem[]): QuizQuestio
     questionType: 'char',
     script: item.script,
     category: item.category,
-    questionLabel: `Pilihan Ganda · ${scriptName} · ${categoryName}`,
+    questionLabel: withDifficultyLabel(`Pilihan Ganda · ${scriptName} · ${categoryName}`, diff),
     instruction: `Pilih huruf ${scriptName} yang tepat untuk bunyi romaji:`,
     prompt: item.romaji,
     options,
@@ -361,7 +564,8 @@ function buildCharMcqQuestion(item: KanaItem, allItems: KanaItem[]): QuizQuestio
   };
 }
 
-function buildWordMcqQuestion(word: KanaWord): QuizQuestion {
+function buildWordMcqQuestion(word: KanaWord, diff: ConcreteDifficulty): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const scriptName = word.script === 'hiragana' ? 'Hiragana' : 'Katakana';
   const options = shuffleArray([word.romaji, ...word.distractorRomajis]);
 
@@ -371,10 +575,10 @@ function buildWordMcqQuestion(word: KanaWord): QuizQuestion {
     questionType: 'word',
     script: word.script,
     category: word.category,
-    questionLabel: `Pilihan Ganda · Kata ${scriptName}`,
+    questionLabel: withDifficultyLabel(`Pilihan Ganda · Kata ${scriptName}`, diff),
     instruction: 'Pilih pelafalan romaji yang tepat untuk kata berikut:',
     prompt: word.kana,
-    promptSub: `Arti: "${word.meaning}"`,
+    promptSub: params.hideHints ? undefined : `Arti: "${word.meaning}"`,
     options,
     correctAnswer: word.romaji,
     explanation: `${word.kana} dibaca "${word.romaji}" yang berarti "${word.meaning}". ${word.tip}`,
@@ -382,7 +586,11 @@ function buildWordMcqQuestion(word: KanaWord): QuizQuestion {
   };
 }
 
-function buildSentenceMcqQuestion(sentence: KanaSentence): QuizQuestion {
+function buildSentenceMcqQuestion(
+  sentence: KanaSentence,
+  diff: ConcreteDifficulty
+): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const scriptName =
     sentence.script === 'hiragana'
       ? 'Hiragana'
@@ -390,7 +598,7 @@ function buildSentenceMcqQuestion(sentence: KanaSentence): QuizQuestion {
         ? 'Katakana'
         : 'Hiragana & Katakana';
 
-  const askMeaning = Math.random() < 0.65;
+  const askMeaning = Math.random() < (diff === 'easy' ? 0.8 : 0.6);
 
   if (askMeaning) {
     const options = shuffleArray([sentence.meaning, ...sentence.distractorMeanings]);
@@ -400,9 +608,10 @@ function buildSentenceMcqQuestion(sentence: KanaSentence): QuizQuestion {
       questionType: 'sentence',
       script: sentence.script,
       category: sentence.category,
-      questionLabel: `Pilihan Ganda · Kalimat ${scriptName}`,
+      questionLabel: withDifficultyLabel(`Pilihan Ganda · Kalimat ${scriptName}`, diff),
       instruction: 'Pilih arti bahasa Indonesia yang tepat untuk kalimat ini:',
       prompt: sentence.kana,
+      promptSub: diff === 'easy' ? `Bacaan: ${sentence.romaji}` : undefined,
       options,
       correctAnswer: sentence.meaning,
       explanation: `${sentence.kana} (${sentence.romaji}) berarti "${sentence.meaning}". ${sentence.tip}`,
@@ -417,10 +626,10 @@ function buildSentenceMcqQuestion(sentence: KanaSentence): QuizQuestion {
     questionType: 'sentence',
     script: sentence.script,
     category: sentence.category,
-    questionLabel: `Pilihan Ganda · Kalimat ${scriptName}`,
+    questionLabel: withDifficultyLabel(`Pilihan Ganda · Kalimat ${scriptName}`, diff),
     instruction: 'Pilih cara baca romaji yang tepat untuk kalimat ini:',
     prompt: sentence.kana,
-    promptSub: `Arti: "${sentence.meaning}"`,
+    promptSub: params.hideHints ? undefined : `Arti: "${sentence.meaning}"`,
     options,
     correctAnswer: sentence.romaji,
     explanation: `${sentence.kana} dibaca "${sentence.romaji}" ("${sentence.meaning}"). ${sentence.tip}`,
@@ -432,14 +641,23 @@ function buildKanaMatchPairsQuestion(
   chosenType: 'char' | 'word' | 'sentence',
   charPool: KanaItem[],
   wordPool: KanaWord[],
-  config: QuizConfig
+  config: QuizConfig,
+  diff: ConcreteDifficulty
 ): QuizQuestion {
   const pairs: MatchPairItem[] = [];
   const usedLeft = new Set<string>();
   const usedRight = new Set<string>();
 
   if (chosenType === 'char' && charPool.length >= 4) {
-    for (const item of shuffleArray(charPool)) {
+    const orderedPool =
+      diff === 'hard' || diff === 'very_hard'
+        ? [
+            ...shuffleArray(charPool.filter((c) => c.confusables && c.confusables.length > 0)),
+            ...shuffleArray(charPool),
+          ]
+        : shuffleArray(charPool);
+
+    for (const item of orderedPool) {
       if (pairs.length >= 4) break;
       if (usedLeft.has(item.char) || usedRight.has(item.romaji)) continue;
       usedLeft.add(item.char);
@@ -457,7 +675,7 @@ function buildKanaMatchPairsQuestion(
     pairs.length = 0;
     usedLeft.clear();
     usedRight.clear();
-    const askRomaji = Math.random() < 0.5;
+    const askRomaji = diff === 'very_hard' ? false : Math.random() < 0.5;
     for (const w of shuffleArray(wordPool.length >= 4 ? wordPool : KANA_WORDS)) {
       if (pairs.length >= 4) break;
       const rightVal = askRomaji ? w.romaji : w.meaning;
@@ -482,7 +700,10 @@ function buildKanaMatchPairsQuestion(
     questionType: isWordPairs ? 'word' : 'char',
     script: config.script === 'n5' ? 'mixed' : config.script,
     category: config.category,
-    questionLabel: `Match the Pairs · ${isWordPairs ? 'Kata Kana' : 'Huruf Kana'}`,
+    questionLabel: withDifficultyLabel(
+      `Match the Pairs · ${isWordPairs ? 'Kata Kana' : 'Huruf Kana'}`,
+      diff
+    ),
     instruction: 'Ketuk huruf/kata di sebelah kiri lalu pasangkan dengan bacaan atau arti di sebelah kanan:',
     prompt: pairs.map((p) => p.left).join(' · '),
     promptSub: 'Cocokkan semua 4 pasangan dengan tepat',
@@ -498,17 +719,35 @@ function buildKanaWordSelectionQuestion(
   chosenType: 'char' | 'word' | 'sentence',
   charPool: KanaItem[],
   wordPool: KanaWord[],
-  allKana: KanaItem[]
+  allKana: KanaItem[],
+  diff: ConcreteDifficulty
 ): QuizQuestion {
+  const params = getDifficultyParams(diff);
+
   if (chosenType === 'char' && charPool.length > 0) {
     const target = charPool[Math.floor(Math.random() * charPool.length)];
     const scriptName = target.script === 'hiragana' ? 'Hiragana' : 'Katakana';
     const sameScript = allKana.filter(
       (x) => x.script === target.script && x.char !== target.char && x.romaji !== target.romaji
     );
-    const distractors = shuffleArray(sameScript)
-      .slice(0, 5)
-      .map((d) => ({ text: d.char, speak: d.char }));
+
+    const confusableMatches =
+      target.confusables && params.confusableLimit > 0
+        ? sameScript.filter((x) => target.confusables?.includes(x.romaji))
+        : [];
+    const prioritized = [
+      ...shuffleArray(confusableMatches),
+      ...shuffleArray(sameScript),
+    ];
+    const seenChars = new Set<string>([target.char]);
+    const distractors: WordChoiceItem[] = [];
+    for (const d of prioritized) {
+      if (distractors.length >= params.wordChoiceCount - 1) break;
+      if (seenChars.has(d.char)) continue;
+      seenChars.add(d.char);
+      distractors.push({ text: d.char, speak: d.char });
+    }
+
     const choices = shuffleArray([{ text: target.char, speak: target.char }, ...distractors]);
 
     return {
@@ -517,10 +756,10 @@ function buildKanaWordSelectionQuestion(
       questionType: 'char',
       script: target.script,
       category: target.category,
-      questionLabel: `Word Selection · ${scriptName}`,
+      questionLabel: withDifficultyLabel(`Word Selection · ${scriptName}`, diff),
       instruction: `Pilih kartu huruf ${scriptName} yang berbunyi:`,
       prompt: target.romaji,
-      promptSub: `Contoh kata: "${target.exampleWord.meaning}"`,
+      promptSub: params.hideHints ? undefined : `Contoh kata: "${target.exampleWord.meaning}"`,
       options: choices.map((c) => c.text),
       correctAnswer: target.char,
       explanation: `Bunyi "${target.romaji}" ditulis ${target.char} (${scriptName}). ${target.pronunciationTip}`,
@@ -532,7 +771,7 @@ function buildKanaWordSelectionQuestion(
   const target = wordPool[Math.floor(Math.random() * wordPool.length)] ?? KANA_WORDS[0];
   const others = shuffleArray(
     KANA_WORDS.filter((w) => w.id !== target.id && w.kana !== target.kana)
-  ).slice(0, 3);
+  ).slice(0, params.wordChoiceCount - 1);
   const choices = shuffleArray([
     { text: target.kana, speak: target.kana },
     ...others.map((o) => ({ text: o.kana, speak: o.kana })),
@@ -544,10 +783,13 @@ function buildKanaWordSelectionQuestion(
     questionType: 'word',
     script: target.script,
     category: target.category,
-    questionLabel: `Word Selection · Kata ${target.script === 'hiragana' ? 'Hiragana' : 'Katakana'}`,
+    questionLabel: withDifficultyLabel(
+      `Word Selection · Kata ${target.script === 'hiragana' ? 'Hiragana' : 'Katakana'}`,
+      diff
+    ),
     instruction: 'Pilih kartu kata bahasa Jepang yang sesuai dengan arti berikut:',
     prompt: target.meaning,
-    promptSub: `Pelafalan: [${target.romaji}]`,
+    promptSub: params.hideHints ? undefined : `Pelafalan: [${target.romaji}]`,
     options: choices.map((c) => c.text),
     correctAnswer: target.kana,
     explanation: `"${target.meaning}" ditulis ${target.kana} (${target.romaji}). ${target.tip}`,
@@ -560,15 +802,22 @@ function buildKanaWordBankQuestion(
   chosenType: 'char' | 'word' | 'sentence',
   wordPool: KanaWord[],
   sentencePool: KanaSentence[],
-  allKana: KanaItem[]
+  allKana: KanaItem[],
+  diff: ConcreteDifficulty
 ): QuizQuestion {
+  const params = getDifficultyParams(diff);
+
   if (chosenType === 'sentence' && sentencePool.length > 0) {
     const sent = sentencePool[Math.floor(Math.random() * sentencePool.length)];
     const correctTokens = tokenizeJapaneseSentence(sent.kana);
     const distractorSource = sentencePool
       .filter((s) => s.id !== sent.id)
       .flatMap((s) => tokenizeJapaneseSentence(s.kana));
-    const bankTokens = createBankTokens(correctTokens, distractorSource, 3);
+    const bankTokens = createBankTokens(
+      correctTokens,
+      distractorSource,
+      params.bankDistractors
+    );
 
     return {
       id: makeId(`q-wb-${sent.id}`),
@@ -576,10 +825,10 @@ function buildKanaWordBankQuestion(
       questionType: 'sentence',
       script: sent.script,
       category: sent.category,
-      questionLabel: 'Word Bank / Sentence Building · Kalimat Kana',
+      questionLabel: withDifficultyLabel('Word Bank / Sentence Building · Kalimat Kana', diff),
       instruction: 'Susun kalimat bahasa Jepang berikut dari blok kata yang tersedia:',
       prompt: sent.meaning,
-      promptSub: `Petunjuk bunyi: ${sent.romaji}`,
+      promptSub: params.hideHints ? undefined : `Petunjuk bunyi: ${sent.romaji}`,
       options: bankTokens.map((t) => t.text),
       correctAnswer: correctTokens.join(' '),
       explanation: `Kalimat yang benar: ${sent.kana} (${sent.romaji}) — "${sent.meaning}". ${sent.tip}`,
@@ -594,7 +843,11 @@ function buildKanaWordBankQuestion(
   const sameScriptChars = allKana
     .filter((k) => k.script === word.script)
     .map((k) => k.char);
-  const bankTokens = createBankTokens(correctTokens, sameScriptChars, 3);
+  const bankTokens = createBankTokens(
+    correctTokens,
+    sameScriptChars,
+    params.bankDistractors
+  );
 
   return {
     id: makeId(`q-wb-${word.id}`),
@@ -602,10 +855,13 @@ function buildKanaWordBankQuestion(
     questionType: 'word',
     script: word.script,
     category: word.category,
-    questionLabel: `Word Bank · Susun Kata ${word.script === 'hiragana' ? 'Hiragana' : 'Katakana'}`,
-    instruction: 'Susun huruf Kana menjadi kata yang tepat untuk arti dan pelafalan berikut:',
+    questionLabel: withDifficultyLabel(
+      `Word Bank · Susun Kata ${word.script === 'hiragana' ? 'Hiragana' : 'Katakana'}`,
+      diff
+    ),
+    instruction: 'Susun huruf Kana menjadi kata yang tepat untuk arti berikut:',
     prompt: word.meaning,
-    promptSub: `Bacaan: "${word.romaji}"`,
+    promptSub: params.hideHints ? undefined : `Bacaan: "${word.romaji}"`,
     options: bankTokens.map((t) => t.text),
     correctAnswer: word.kana,
     explanation: `Susunan yang tepat adalah ${word.kana} (${word.romaji}) yang berarti "${word.meaning}". ${word.tip}`,
@@ -619,9 +875,15 @@ function buildKanaFillBlankQuestion(
   chosenType: 'char' | 'word' | 'sentence',
   wordPool: KanaWord[],
   sentencePool: KanaSentence[],
-  allKana: KanaItem[]
+  allKana: KanaItem[],
+  diff: ConcreteDifficulty
 ): QuizQuestion {
-  if (chosenType === 'char' || (chosenType === 'word' && Math.random() < 0.5)) {
+  const params = getDifficultyParams(diff);
+  const preferWord =
+    chosenType === 'char' ||
+    (chosenType === 'word' && (diff === 'easy' || diff === 'medium' || Math.random() < 0.5));
+
+  if (preferWord) {
     const candidates = wordPool.filter((w) => splitKanaMoras(w.kana).length >= 2);
     const word = candidates[Math.floor(Math.random() * candidates.length)] ?? KANA_WORDS[0];
     const moras = splitKanaMoras(word.kana);
@@ -630,11 +892,23 @@ function buildKanaFillBlankQuestion(
     const before = moras.slice(0, blankIdx).join('');
     const after = moras.slice(blankIdx + 1).join('');
 
-    const distractorChars = shuffleArray(
-      allKana.filter((k) => k.script === word.script && k.char !== targetMora)
-    )
-      .slice(0, 3)
-      .map((k) => k.char);
+    const targetItem = allKana.find((k) => k.char === targetMora && k.script === word.script);
+    const sameScriptPool = allKana.filter(
+      (k) => k.script === word.script && k.char !== targetMora
+    );
+    const confusableChars =
+      targetItem?.confusables && params.confusableLimit > 0
+        ? sameScriptPool.filter((k) => targetItem.confusables?.includes(k.romaji))
+        : [];
+    const distractorChars = Array.from(
+      new Set([
+        ...shuffleArray(confusableChars)
+          .slice(0, params.confusableLimit)
+          .map((k) => k.char),
+        ...shuffleArray(sameScriptPool).map((k) => k.char),
+      ])
+    ).slice(0, 3);
+
     const options = shuffleArray([targetMora, ...distractorChars]);
 
     return {
@@ -643,10 +917,10 @@ function buildKanaFillBlankQuestion(
       questionType: 'word',
       script: word.script,
       category: word.category,
-      questionLabel: 'Fill in the Blanks · Lengkapi Kata Kana',
+      questionLabel: withDifficultyLabel('Fill in the Blanks · Lengkapi Kata Kana', diff),
       instruction: 'Pilih huruf yang tepat untuk mengisi bagian yang rumpang:',
       prompt: `${before}(   )${after}`,
-      promptSub: `${word.romaji} · Arti: "${word.meaning}"`,
+      promptSub: params.hideHints ? `Arti: "${word.meaning}"` : `${word.romaji} · Arti: "${word.meaning}"`,
       options,
       correctAnswer: targetMora,
       explanation: `Kata lengkapnya adalah ${word.kana} (${word.romaji} — "${word.meaning}"). ${word.tip}`,
@@ -675,7 +949,7 @@ function buildKanaFillBlankQuestion(
     questionType: 'sentence',
     script: sent.script,
     category: sent.category,
-    questionLabel: 'Fill in the Blanks · Kalimat Kana',
+    questionLabel: withDifficultyLabel('Fill in the Blanks · Kalimat Kana', diff),
     instruction: 'Pilih kata atau partikel yang tepat untuk melengkapi kalimat:',
     prompt: `${before ? `${before} ` : ''}(   )${after ? ` ${after}` : ''}`,
     promptSub: `Arti: "${sent.meaning}"`,
@@ -689,13 +963,15 @@ function buildKanaFillBlankQuestion(
 
 function buildKanaCompleteSentenceQuestion(
   sentencePool: KanaSentence[],
-  wordPool: KanaWord[]
+  wordPool: KanaWord[],
+  diff: ConcreteDifficulty
 ): QuizQuestion {
   const usable = sentencePool.filter((s) => tokenizeJapaneseSentence(s.kana).length >= 2);
   if (usable.length > 0) {
     const sent = usable[Math.floor(Math.random() * usable.length)];
     const tokens = tokenizeJapaneseSentence(sent.kana);
-    const splitAt = Math.max(1, tokens.length - 2);
+    const tailLen = diff === 'hard' || diff === 'very_hard' ? Math.min(3, Math.max(2, tokens.length - 1)) : 2;
+    const splitAt = Math.max(1, tokens.length - tailLen);
     const prefix = tokens.slice(0, splitAt).join(' ');
     const ending = tokens.slice(splitAt).join(' ');
 
@@ -703,7 +979,7 @@ function buildKanaCompleteSentenceQuestion(
       .filter((s) => s.id !== sent.id)
       .map((s) => {
         const t = tokenizeJapaneseSentence(s.kana);
-        return t.slice(Math.max(1, t.length - 2)).join(' ');
+        return t.slice(Math.max(1, t.length - tailLen)).join(' ');
       })
       .filter((e) => e && e !== ending);
 
@@ -722,7 +998,7 @@ function buildKanaCompleteSentenceQuestion(
       questionType: 'sentence',
       script: sent.script,
       category: sent.category,
-      questionLabel: 'Complete the Sentence · Lengkapi Kalimat',
+      questionLabel: withDifficultyLabel('Complete the Sentence · Lengkapi Kalimat', diff),
       instruction: 'Pilih lanjutan frasa yang tepat agar kalimat menjadi utuh sesuai artinya:',
       prompt: `${prefix} ＿＿＿`,
       promptSub: `Target arti: "${sent.meaning}"`,
@@ -734,16 +1010,24 @@ function buildKanaCompleteSentenceQuestion(
     };
   }
 
-  return buildWordMcqQuestion(wordPool[0] ?? KANA_WORDS[0]);
+  return buildWordMcqQuestion(wordPool[0] ?? KANA_WORDS[0], diff);
 }
 
-function buildKanaSentenceTranslationQuestion(sentencePool: KanaSentence[]): QuizQuestion {
+function buildKanaSentenceTranslationQuestion(
+  sentencePool: KanaSentence[],
+  diff: ConcreteDifficulty
+): QuizQuestion {
+  const params = getDifficultyParams(diff);
   const sent = sentencePool[Math.floor(Math.random() * sentencePool.length)] ?? KANA_SENTENCES[0];
   const correctTokens = tokenizeIndonesianSentence(sent.meaning);
   const distractorWords = sentencePool
     .filter((s) => s.id !== sent.id)
     .flatMap((s) => tokenizeIndonesianSentence(s.meaning));
-  const bankTokens = createBankTokens(correctTokens, distractorWords, 3);
+  const bankTokens = createBankTokens(
+    correctTokens,
+    distractorWords,
+    params.bankDistractors
+  );
 
   return {
     id: makeId(`q-st-${sent.id}`),
@@ -751,10 +1035,10 @@ function buildKanaSentenceTranslationQuestion(sentencePool: KanaSentence[]): Qui
     questionType: 'sentence',
     script: sent.script,
     category: sent.category,
-    questionLabel: 'Sentence Translation · Terjemahkan Kalimat',
+    questionLabel: withDifficultyLabel('Sentence Translation · Terjemahkan Kalimat', diff),
     instruction: 'Susun terjemahan bahasa Indonesia yang tepat dari kalimat Jepang berikut:',
     prompt: sent.kana,
-    promptSub: `Bacaan: ${sent.romaji}`,
+    promptSub: params.hideHints ? undefined : `Bacaan: ${sent.romaji}`,
     options: bankTokens.map((t) => t.text),
     correctAnswer: correctTokens.join(' '),
     explanation: `"${sent.kana}" (${sent.romaji}) berarti "${sent.meaning}". ${sent.tip}`,
@@ -793,6 +1077,7 @@ export class QuestionDeckGenerator {
 
   public nextQuestion(): QuizQuestion {
     const enabledFormats = normalizeExerciseFormats(this.config.exerciseFormats);
+    const configuredDiff = normalizeDifficulty(this.config.difficulty);
     const allKana = [...HIRAGANA_ITEMS, ...KATAKANA_ITEMS];
     const charPool = getAllKanaPool(this.config);
     const wordPool = getWordPool(this.config);
@@ -801,7 +1086,8 @@ export class QuestionDeckGenerator {
     let question: QuizQuestion | null = null;
 
     for (let attempt = 0; attempt < 4; attempt++) {
-      const chosenFormat = pickNextFormat(enabledFormats, this.lastFormat);
+      const diff = resolveQuestionDifficulty(configuredDiff);
+      const chosenFormat = pickNextFormat(enabledFormats, this.lastFormat, diff);
       let chosenType: 'char' | 'word' | 'sentence';
 
       if (
@@ -824,27 +1110,27 @@ export class QuestionDeckGenerator {
       }
 
       if (chosenFormat === 'match_pairs') {
-        question = buildKanaMatchPairsQuestion(chosenType, charPool, wordPool, this.config);
+        question = buildKanaMatchPairsQuestion(chosenType, charPool, wordPool, this.config, diff);
       } else if (chosenFormat === 'word_selection') {
-        question = buildKanaWordSelectionQuestion(chosenType, charPool, wordPool, allKana);
+        question = buildKanaWordSelectionQuestion(chosenType, charPool, wordPool, allKana, diff);
       } else if (chosenFormat === 'word_bank') {
-        question = buildKanaWordBankQuestion(chosenType, wordPool, sentencePool, allKana);
+        question = buildKanaWordBankQuestion(chosenType, wordPool, sentencePool, allKana, diff);
       } else if (chosenFormat === 'fill_blank') {
-        question = buildKanaFillBlankQuestion(chosenType, wordPool, sentencePool, allKana);
+        question = buildKanaFillBlankQuestion(chosenType, wordPool, sentencePool, allKana, diff);
       } else if (chosenFormat === 'complete_sentence') {
-        question = buildKanaCompleteSentenceQuestion(sentencePool, wordPool);
+        question = buildKanaCompleteSentenceQuestion(sentencePool, wordPool, diff);
       } else if (chosenFormat === 'sentence_translation') {
-        question = buildKanaSentenceTranslationQuestion(sentencePool);
+        question = buildKanaSentenceTranslationQuestion(sentencePool, diff);
       } else {
         if (chosenType === 'char') {
           if (this.charDeck.length === 0) this.refillCharDeck();
-          question = buildCharMcqQuestion(this.charDeck.pop()!, allKana);
+          question = buildCharMcqQuestion(this.charDeck.pop()!, allKana, diff);
         } else if (chosenType === 'word') {
           if (this.wordDeck.length === 0) this.refillWordDeck();
-          question = buildWordMcqQuestion(this.wordDeck.pop()!);
+          question = buildWordMcqQuestion(this.wordDeck.pop()!, diff);
         } else {
           if (this.sentenceDeck.length === 0) this.refillSentenceDeck();
-          question = buildSentenceMcqQuestion(this.sentenceDeck.pop()!);
+          question = buildSentenceMcqQuestion(this.sentenceDeck.pop()!, diff);
         }
       }
 
