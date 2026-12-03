@@ -575,7 +575,7 @@ export const KATAKANA_ITEMS: KanaItem[] = [
 
   { id: 'k-pya', char: 'ピャ', romaji: 'pya', script: 'katakana', category: 'yoon', row: 'pya', col: 0, pronunciationTip: 'ピ + ャ kecil dibaca "pya".', exampleWord: { kana: 'ロッピャク', romaji: 'roppyaku', meaning: 'enam ratus' }, confusables: ['bya', 'hya', 'kya'] },
   { id: 'k-pyu', char: 'ピュ', romaji: 'pyu', script: 'katakana', category: 'yoon', row: 'pya', col: 2, pronunciationTip: 'ピ + ュ kecil dibaca "pyu".', exampleWord: { kana: 'コンピュータ', romaji: 'konpyuuta', meaning: 'komputer' }, confusables: ['byu', 'hyu', 'kyu'] },
-  { id: 'k-pyo', char: 'ピョ', romaji: 'pyo', script: 'katakana', category: 'yoon', row: 'pya', col: 4, pronunciationTip: 'ピ + ょ kecil dibaca "pyo".', exampleWord: { kana: 'ピョンヤン', romaji: 'pyonyan', meaning: 'Pyongyang' }, confusables: ['byo', 'hyo', 'kyo'] },
+  { id: 'k-pyo', char: 'ピョ', romaji: 'pyo', script: 'katakana', category: 'yoon', row: 'pya', col: 4, pronunciationTip: 'ピ + ョ kecil dibaca "pyo".', exampleWord: { kana: 'ピョンヤン', romaji: 'pyonyan', meaning: 'Pyongyang' }, confusables: ['byo', 'hyo', 'kyo'] },
 ];
 
 export const SPECIAL_RULES: SpecialRuleExample[] = [
@@ -712,7 +712,7 @@ export const KANA_WORDS: KanaWord[] = [
   { id: 'w-kamera', kana: 'カメラ', romaji: 'kamera', meaning: 'kamera', script: 'katakana', category: 'basic', tip: 'カ (ka) + メ (me) + ラ (ra).', distractorRomajis: ['kamela', 'namera', 'gamera'] },
   { id: 'w-tomato', kana: 'トマト', romaji: 'tomato', meaning: 'tomat', script: 'katakana', category: 'basic', tip: 'ト (to) + マ (ma) + ト (to).', distractorRomajis: ['tomata', 'iomato', 'domato'] },
   { id: 'w-kurasu', kana: 'クラス', romaji: 'kurasu', meaning: 'kelas', script: 'katakana', category: 'basic', tip: 'ク (ku) + ラ (ra) + ス (su).', distractorRomajis: ['tarasu', 'kuraso', 'gurasu'] },
-  { id: 'w-aisu', kana: 'アイス', romaji: 'aisu', meaning: 'es krim', script: 'katakana', category: 'basic', tip: 'ア (a) + イ (i) + ス (su).', distractorRomajis: ['maisu', 'atosu', 'aisu'] },
+  { id: 'w-aisu', kana: 'アイス', romaji: 'aisu', meaning: 'es krim', script: 'katakana', category: 'basic', tip: 'ア (a) + イ (i) + ス (su).', distractorRomajis: ['maisu', 'atosu', 'aizu'] },
   { id: 'w-hoteru', kana: 'ホテル', romaji: 'hoteru', meaning: 'hotel', script: 'katakana', category: 'basic', tip: 'ホ (ho) + テ (te) + ル (ru).', distractorRomajis: ['oteru', 'hotere', 'boteru'] },
   { id: 'w-miruku', kana: 'ミルク', romaji: 'miruku', meaning: 'susu', script: 'katakana', category: 'basic', tip: 'ミ (mi) + ル (ru) + ク (ku).', distractorRomajis: ['niruku', 'mireku', 'miruta'] },
   { id: 'w-memo', kana: 'メモ', romaji: 'memo', meaning: 'catatan memo', script: 'katakana', category: 'basic', tip: 'メ (me) + モ (mo).', distractorRomajis: ['namo', 'nomo', 'mema'] },

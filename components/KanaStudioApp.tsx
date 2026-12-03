@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
@@ -521,6 +521,16 @@ function KanaStudioContent() {
   );
   const isCloudSynced = Boolean(authUser && authUser.emailVerified);
 
+  const priorQuizPrompts = useMemo(() => {
+    if (!activeSession) return [];
+    const targetModule = activeSession.config.module ?? 'kana';
+    return history
+      .filter((s) => (s.config.module ?? 'kana') === targetModule)
+      .slice(0, 4)
+      .flatMap((s) => s.answers.map((a) => a.prompt))
+      .slice(-50);
+  }, [activeSession, history]);
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF9F6]">
       <Navbar
@@ -591,6 +601,7 @@ function KanaStudioContent() {
               <QuizActive
                 key={activeSession.id}
                 session={activeSession}
+                priorPrompts={priorQuizPrompts}
                 onUpdateSession={handleUpdateActiveSession}
                 onCompleteSession={handleCompleteSession}
               />

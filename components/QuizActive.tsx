@@ -29,6 +29,7 @@ interface DeckLike {
 
 interface QuizActiveProps {
   session: ActiveQuizSession;
+  priorPrompts?: string[];
   onUpdateSession: (updated: ActiveQuizSession) => void;
   onCompleteSession: (finalSession: ActiveQuizSession) => void;
 }
@@ -728,18 +729,33 @@ function QuestionStage({
 
 export default function QuizActive({
   session,
+  priorPrompts,
   onUpdateSession,
   onCompleteSession,
 }: QuizActiveProps) {
   const speechSupported = useSpeechSupported();
   const isN5Module = Boolean(session.config.module && session.config.module.startsWith('n5_'));
 
+  const latestSessionRef = useRef(session);
+  const priorPromptsRef = useRef(priorPrompts ?? []);
+
+  useEffect(() => {
+    latestSessionRef.current = session;
+  }, [session]);
+
+  useEffect(() => {
+    priorPromptsRef.current = priorPrompts ?? [];
+  }, [priorPrompts]);
+
   const [deckState, setDeckState] = useState<{
     deck: DeckLike;
     question: QuizQuestion;
   } | null>(() => {
     if (isN5Module) return null;
-    const kanaDeck = new QuestionDeckGenerator(session.config);
+    const kanaDeck = new QuestionDeckGenerator(session.config, {
+      answeredRecords: session.answers,
+      priorPrompts,
+    });
     return {
       deck: kanaDeck,
       question: kanaDeck.nextQuestion(),
@@ -751,7 +767,11 @@ export default function QuizActive({
     let active = true;
     import('@/lib/n5-quiz-engine').then(({ N5DeckGenerator }) => {
       if (!active) return;
-      const n5Deck = new N5DeckGenerator(session.config);
+      const currentSession = latestSessionRef.current;
+      const n5Deck = new N5DeckGenerator(currentSession.config, {
+        answeredRecords: currentSession.answers,
+        priorPrompts: priorPromptsRef.current,
+      });
       setDeckState({
         deck: n5Deck,
         question: n5Deck.nextQuestion(),
@@ -760,7 +780,7 @@ export default function QuizActive({
     return () => {
       active = false;
     };
-  }, [isN5Module, session.config]);
+  }, [isN5Module, session.id]);
 
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [isFinalizing, setIsFinalizing] = useState(false);
@@ -768,11 +788,6 @@ export default function QuizActive({
 
   const totalDurationMs = session.config.durationMinutes * 60 * 1000;
   const [remainingMs, setRemainingMs] = useState<number>(totalDurationMs);
-
-  const latestSessionRef = useRef(session);
-  useEffect(() => {
-    latestSessionRef.current = session;
-  }, [session]);
   const completedRef = useRef(false);
 
   const beginFinalize = useCallback((reason: 'timeout' | 'manual') => {

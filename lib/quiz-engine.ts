@@ -11,11 +11,24 @@ import {
 import {
   ALL_EXERCISE_FORMATS,
   ExerciseFormat,
+  QuizAnswerRecord,
   QuizConfig,
   QuizDifficulty,
   normalizeDifficulty,
   normalizeExerciseFormats,
 } from './cookie-session';
+import {
+  PromptGuard,
+  SmartDeck,
+  SubVariantRotator,
+  normalizePromptKey,
+  shuffleArray,
+} from './deck-scheduler';
+
+export interface DeckInitSeed {
+  answeredRecords?: Pick<QuizAnswerRecord, 'id' | 'prompt' | 'questionType' | 'exerciseFormat'>[];
+  priorPrompts?: string[];
+}
 
 export interface MatchPairItem {
   id: string;
@@ -198,14 +211,7 @@ export function withDifficultyLabel(
   return `${baseLabel} · ${DIFFICULTY_META[difficulty].shortLabel}`;
 }
 
-export function shuffleArray<T>(items: T[]): T[] {
-  const arr = [...items];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
+export { shuffleArray };
 
 const EASY_LEANING_FORMATS = new Set<ExerciseFormat>([
   'multiple_choice',
@@ -222,29 +228,38 @@ const HARD_LEANING_FORMATS = new Set<ExerciseFormat>([
 export function pickNextFormat(
   enabledFormats: ExerciseFormat[] | undefined,
   lastFormat: ExerciseFormat | null,
-  difficulty: QuizDifficulty = 'mixed'
+  difficulty: QuizDifficulty = 'mixed',
+  formatWeights?: Partial<Record<ExerciseFormat, number>>,
+  secondLastFormat: ExerciseFormat | null = null
 ): ExerciseFormat {
   const pool = normalizeExerciseFormats(enabledFormats);
   if (pool.length === 1) return pool[0];
 
-  let candidatePool = pool;
-  if (difficulty === 'easy') {
-    const easySub = pool.filter((f) => EASY_LEANING_FORMATS.has(f));
-    if (easySub.length > 0 && Math.random() < 0.7) {
-      candidatePool = easySub;
+  const weights = pool.map((fmt) => {
+    let w = formatWeights?.[fmt] ?? 1;
+    if (difficulty === 'easy' && EASY_LEANING_FORMATS.has(fmt)) {
+      w *= 1.35;
+    } else if (
+      (difficulty === 'hard' || difficulty === 'very_hard') &&
+      HARD_LEANING_FORMATS.has(fmt)
+    ) {
+      w *= difficulty === 'very_hard' ? 1.45 : 1.3;
     }
-  } else if (difficulty === 'hard' || difficulty === 'very_hard') {
-    const hardSub = pool.filter((f) => HARD_LEANING_FORMATS.has(f));
-    if (hardSub.length > 0 && Math.random() < (difficulty === 'very_hard' ? 0.75 : 0.62)) {
-      candidatePool = hardSub;
+    if (lastFormat && fmt === lastFormat) {
+      w *= 0.15;
+    } else if (secondLastFormat && fmt === secondLastFormat) {
+      w *= 0.45;
     }
-  }
+    return Math.max(0.01, w);
+  });
 
-  if (lastFormat && candidatePool.length >= 2 && Math.random() < 0.78) {
-    const filtered = candidatePool.filter((f) => f !== lastFormat);
-    return filtered[Math.floor(Math.random() * filtered.length)];
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+  let r = Math.random() * totalWeight;
+  for (let i = 0; i < pool.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return pool[i];
   }
-  return candidatePool[Math.floor(Math.random() * candidatePool.length)];
+  return pool[pool.length - 1];
 }
 
 const SMALL_COMBINE = new Set([
@@ -267,7 +282,8 @@ const SMALL_COMBINE = new Set([
 ]);
 
 export function splitKanaMoras(kana: string): string[] {
-  const cleaned = kana.replace(/[。？！、\s]/g, '');
+  const primary = kana.split(/[・\/]/)[0].trim();
+  const cleaned = primary.replace(/[。？！、\s]/g, '');
   const chars = Array.from(cleaned);
   const tokens: string[] = [];
   for (const ch of chars) {
@@ -290,7 +306,7 @@ export function tokenizeJapaneseSentence(jp: string): string[] {
     .trim();
 
   const rawWords = cleaned.split(/\s+/).filter(Boolean);
-  if (rawWords.length >= 3 && rawWords.length <= 7) {
+  if (rawWords.length >= 3) {
     return rawWords;
   }
 
@@ -302,7 +318,7 @@ export function tokenizeJapaneseSentence(jp: string): string[] {
 
   const result = expanded.filter(Boolean);
   if (result.length >= 2) {
-    return result.slice(0, 8);
+    return result;
   }
 
   const moras = splitKanaMoras(cleaned);
@@ -312,7 +328,7 @@ export function tokenizeJapaneseSentence(jp: string): string[] {
 export function tokenizeIndonesianSentence(text: string): string[] {
   const cleaned = text
     .replace(/\(.*?\)/g, ' ')
-    .replace(/[.,?!:;/"“”']/g, ' ')
+    .replace(/(?<!\d)[.,:]|[.,:](?!\d)|[?!;/"“”']/g, ' ')
     .trim();
   const words = cleaned.split(/\s+/).filter(Boolean);
   return words.length > 0 ? words : [text.trim()];
@@ -456,7 +472,8 @@ function makeId(prefix: string): string {
 function buildCharMcqQuestion(
   item: KanaItem,
   allItems: KanaItem[],
-  diff: ConcreteDifficulty
+  diff: ConcreteDifficulty,
+  rotator: SubVariantRotator
 ): QuizQuestion {
   const params = getDifficultyParams(diff);
   const scriptName = item.script === 'hiragana' ? 'Hiragana' : 'Katakana';
@@ -469,9 +486,9 @@ function buildCharMcqQuestion(
           ? 'Handakuten'
           : 'Yōon';
 
-  const kanaToRomajiProb =
-    diff === 'easy' ? 0.88 : diff === 'medium' ? 0.68 : diff === 'hard' ? 0.5 : 0.35;
-  const isKanaToRomaji = Math.random() < kanaToRomajiProb;
+  const dirSlot = rotator.nextIndex(`char-dir:${item.id}`, 2);
+  const isKanaToRomaji =
+    diff === 'easy' ? dirSlot === 0 || Math.random() < 0.65 : dirSlot === 0;
 
   if (isKanaToRomaji) {
     const candidatePool = allItems.filter(
@@ -588,7 +605,8 @@ function buildWordMcqQuestion(word: KanaWord, diff: ConcreteDifficulty): QuizQue
 
 function buildSentenceMcqQuestion(
   sentence: KanaSentence,
-  diff: ConcreteDifficulty
+  diff: ConcreteDifficulty,
+  rotator: SubVariantRotator
 ): QuizQuestion {
   const params = getDifficultyParams(diff);
   const scriptName =
@@ -598,7 +616,8 @@ function buildSentenceMcqQuestion(
         ? 'Katakana'
         : 'Hiragana & Katakana';
 
-  const askMeaning = Math.random() < (diff === 'easy' ? 0.8 : 0.6);
+  const dirSlot = rotator.nextIndex(`sent-dir:${sentence.id}`, 2);
+  const askMeaning = diff === 'easy' ? dirSlot === 0 || Math.random() < 0.5 : dirSlot === 0;
 
   if (askMeaning) {
     const options = shuffleArray([sentence.meaning, ...sentence.distractorMeanings]);
@@ -639,29 +658,21 @@ function buildSentenceMcqQuestion(
 
 function buildKanaMatchPairsQuestion(
   chosenType: 'char' | 'word' | 'sentence',
-  charPool: KanaItem[],
+  charDeck: SmartDeck<KanaItem>,
+  wordDeck: SmartDeck<KanaWord>,
   wordPool: KanaWord[],
   config: QuizConfig,
-  diff: ConcreteDifficulty
+  diff: ConcreteDifficulty,
+  turn: number
 ): QuizQuestion {
   const pairs: MatchPairItem[] = [];
-  const usedLeft = new Set<string>();
-  const usedRight = new Set<string>();
 
-  if (chosenType === 'char' && charPool.length >= 4) {
-    const orderedPool =
-      diff === 'hard' || diff === 'very_hard'
-        ? [
-            ...shuffleArray(charPool.filter((c) => c.confusables && c.confusables.length > 0)),
-            ...shuffleArray(charPool),
-          ]
-        : shuffleArray(charPool);
-
-    for (const item of orderedPool) {
-      if (pairs.length >= 4) break;
-      if (usedLeft.has(item.char) || usedRight.has(item.romaji)) continue;
-      usedLeft.add(item.char);
-      usedRight.add(item.romaji);
+  if (chosenType === 'char' && charDeck.size >= 4) {
+    const pickedChars = charDeck.drawBatch(4, turn, {
+      canAdd: (item, picked) =>
+        !picked.some((p) => p.char === item.char || p.romaji === item.romaji),
+    });
+    for (const item of pickedChars) {
       pairs.push({
         id: item.id,
         left: item.char,
@@ -673,19 +684,24 @@ function buildKanaMatchPairsQuestion(
 
   if (pairs.length < 4) {
     pairs.length = 0;
-    usedLeft.clear();
-    usedRight.clear();
     const askRomaji = diff === 'very_hard' ? false : Math.random() < 0.5;
-    for (const w of shuffleArray(wordPool.length >= 4 ? wordPool : KANA_WORDS)) {
-      if (pairs.length >= 4) break;
-      const rightVal = askRomaji ? w.romaji : w.meaning;
-      if (usedLeft.has(w.kana) || usedRight.has(rightVal)) continue;
-      usedLeft.add(w.kana);
-      usedRight.add(rightVal);
+    const pickedWords =
+      wordDeck.size >= 4
+        ? wordDeck.drawBatch(4, turn, {
+            canAdd: (w, picked) => {
+              const r = askRomaji ? w.romaji : w.meaning;
+              return !picked.some(
+                (p) => p.kana === w.kana || (askRomaji ? p.romaji : p.meaning) === r
+              );
+            },
+          })
+        : shuffleArray(wordPool.length >= 4 ? wordPool : KANA_WORDS).slice(0, 4);
+
+    for (const w of pickedWords) {
       pairs.push({
         id: w.id,
         left: w.kana,
-        right: rightVal,
+        right: askRomaji ? w.romaji : w.meaning,
         speak: w.kana,
       });
     }
@@ -717,15 +733,16 @@ function buildKanaMatchPairsQuestion(
 
 function buildKanaWordSelectionQuestion(
   chosenType: 'char' | 'word' | 'sentence',
-  charPool: KanaItem[],
-  wordPool: KanaWord[],
+  charDeck: SmartDeck<KanaItem>,
+  wordDeck: SmartDeck<KanaWord>,
   allKana: KanaItem[],
-  diff: ConcreteDifficulty
+  diff: ConcreteDifficulty,
+  turn: number
 ): QuizQuestion {
   const params = getDifficultyParams(diff);
 
-  if (chosenType === 'char' && charPool.length > 0) {
-    const target = charPool[Math.floor(Math.random() * charPool.length)];
+  if (chosenType === 'char' && charDeck.size > 0) {
+    const target = charDeck.draw(turn)!;
     const scriptName = target.script === 'hiragana' ? 'Hiragana' : 'Katakana';
     const sameScript = allKana.filter(
       (x) => x.script === target.script && x.char !== target.char && x.romaji !== target.romaji
@@ -735,10 +752,7 @@ function buildKanaWordSelectionQuestion(
       target.confusables && params.confusableLimit > 0
         ? sameScript.filter((x) => target.confusables?.includes(x.romaji))
         : [];
-    const prioritized = [
-      ...shuffleArray(confusableMatches),
-      ...shuffleArray(sameScript),
-    ];
+    const prioritized = [...shuffleArray(confusableMatches), ...shuffleArray(sameScript)];
     const seenChars = new Set<string>([target.char]);
     const distractors: WordChoiceItem[] = [];
     for (const d of prioritized) {
@@ -768,7 +782,7 @@ function buildKanaWordSelectionQuestion(
     };
   }
 
-  const target = wordPool[Math.floor(Math.random() * wordPool.length)] ?? KANA_WORDS[0];
+  const target = wordDeck.draw(turn) ?? KANA_WORDS[0];
   const others = shuffleArray(
     KANA_WORDS.filter((w) => w.id !== target.id && w.kana !== target.kana)
   ).slice(0, params.wordChoiceCount - 1);
@@ -800,15 +814,17 @@ function buildKanaWordSelectionQuestion(
 
 function buildKanaWordBankQuestion(
   chosenType: 'char' | 'word' | 'sentence',
-  wordPool: KanaWord[],
+  wordDeck: SmartDeck<KanaWord>,
+  sentenceDeck: SmartDeck<KanaSentence>,
   sentencePool: KanaSentence[],
   allKana: KanaItem[],
-  diff: ConcreteDifficulty
+  diff: ConcreteDifficulty,
+  turn: number
 ): QuizQuestion {
   const params = getDifficultyParams(diff);
 
-  if (chosenType === 'sentence' && sentencePool.length > 0) {
-    const sent = sentencePool[Math.floor(Math.random() * sentencePool.length)];
+  if (chosenType === 'sentence' && sentenceDeck.size > 0) {
+    const sent = sentenceDeck.draw(turn)!;
     const correctTokens = tokenizeJapaneseSentence(sent.kana);
     const distractorSource = sentencePool
       .filter((s) => s.id !== sent.id)
@@ -838,7 +854,7 @@ function buildKanaWordBankQuestion(
     };
   }
 
-  const word = wordPool[Math.floor(Math.random() * wordPool.length)] ?? KANA_WORDS[0];
+  const word = wordDeck.draw(turn) ?? KANA_WORDS[0];
   const correctTokens = splitKanaMoras(word.kana);
   const sameScriptChars = allKana
     .filter((k) => k.script === word.script)
@@ -873,21 +889,25 @@ function buildKanaWordBankQuestion(
 
 function buildKanaFillBlankQuestion(
   chosenType: 'char' | 'word' | 'sentence',
-  wordPool: KanaWord[],
+  wordDeck: SmartDeck<KanaWord>,
+  sentenceDeck: SmartDeck<KanaSentence>,
   sentencePool: KanaSentence[],
   allKana: KanaItem[],
-  diff: ConcreteDifficulty
+  diff: ConcreteDifficulty,
+  turn: number,
+  rotator: SubVariantRotator
 ): QuizQuestion {
   const params = getDifficultyParams(diff);
   const preferWord =
     chosenType === 'char' ||
-    (chosenType === 'word' && (diff === 'easy' || diff === 'medium' || Math.random() < 0.5));
+    (chosenType === 'word' && (diff === 'easy' || diff === 'medium' || Math.random() < 0.65));
 
   if (preferWord) {
-    const candidates = wordPool.filter((w) => splitKanaMoras(w.kana).length >= 2);
-    const word = candidates[Math.floor(Math.random() * candidates.length)] ?? KANA_WORDS[0];
+    const word =
+      wordDeck.draw(turn, { prefer: (w) => splitKanaMoras(w.kana).length >= 2 }) ?? KANA_WORDS[0];
     const moras = splitKanaMoras(word.kana);
-    const blankIdx = Math.floor(Math.random() * moras.length);
+    const blankIdx =
+      moras.length >= 2 ? rotator.nextIndex(`word-blank:${word.id}`, moras.length) : 0;
     const targetMora = moras[blankIdx];
     const before = moras.slice(0, blankIdx).join('');
     const after = moras.slice(blankIdx + 1).join('');
@@ -929,9 +949,10 @@ function buildKanaFillBlankQuestion(
     };
   }
 
-  const sent = sentencePool[Math.floor(Math.random() * sentencePool.length)] ?? KANA_SENTENCES[0];
+  const sent = sentenceDeck.draw(turn) ?? KANA_SENTENCES[0];
   const tokens = tokenizeJapaneseSentence(sent.kana);
-  const blankIdx = tokens.length >= 3 ? Math.min(tokens.length - 2, 1) : 0;
+  const blankIdx =
+    tokens.length >= 2 ? rotator.nextIndex(`sent-blank:${sent.id}`, tokens.length) : 0;
   const missing = tokens[blankIdx];
   const before = tokens.slice(0, blankIdx).join(' ');
   const after = tokens.slice(blankIdx + 1).join(' ');
@@ -962,21 +983,24 @@ function buildKanaFillBlankQuestion(
 }
 
 function buildKanaCompleteSentenceQuestion(
+  sentenceDeck: SmartDeck<KanaSentence>,
   sentencePool: KanaSentence[],
-  wordPool: KanaWord[],
-  diff: ConcreteDifficulty
+  wordDeck: SmartDeck<KanaWord>,
+  diff: ConcreteDifficulty,
+  turn: number
 ): QuizQuestion {
-  const usable = sentencePool.filter((s) => tokenizeJapaneseSentence(s.kana).length >= 2);
-  if (usable.length > 0) {
-    const sent = usable[Math.floor(Math.random() * usable.length)];
+  const sent = sentenceDeck.draw(turn, {
+    prefer: (s) => tokenizeJapaneseSentence(s.kana).length >= 2,
+  });
+  if (sent && tokenizeJapaneseSentence(sent.kana).length >= 2) {
     const tokens = tokenizeJapaneseSentence(sent.kana);
     const tailLen = diff === 'hard' || diff === 'very_hard' ? Math.min(3, Math.max(2, tokens.length - 1)) : 2;
     const splitAt = Math.max(1, tokens.length - tailLen);
     const prefix = tokens.slice(0, splitAt).join(' ');
     const ending = tokens.slice(splitAt).join(' ');
 
-    const otherEndings = usable
-      .filter((s) => s.id !== sent.id)
+    const otherEndings = sentencePool
+      .filter((s) => s.id !== sent.id && tokenizeJapaneseSentence(s.kana).length >= 2)
       .map((s) => {
         const t = tokenizeJapaneseSentence(s.kana);
         return t.slice(Math.max(1, t.length - tailLen)).join(' ');
@@ -1010,15 +1034,17 @@ function buildKanaCompleteSentenceQuestion(
     };
   }
 
-  return buildWordMcqQuestion(wordPool[0] ?? KANA_WORDS[0], diff);
+  return buildWordMcqQuestion(wordDeck.draw(turn) ?? KANA_WORDS[0], diff);
 }
 
 function buildKanaSentenceTranslationQuestion(
+  sentenceDeck: SmartDeck<KanaSentence>,
   sentencePool: KanaSentence[],
-  diff: ConcreteDifficulty
+  diff: ConcreteDifficulty,
+  turn: number
 ): QuizQuestion {
   const params = getDifficultyParams(diff);
-  const sent = sentencePool[Math.floor(Math.random() * sentencePool.length)] ?? KANA_SENTENCES[0];
+  const sent = sentenceDeck.draw(turn) ?? KANA_SENTENCES[0];
   const correctTokens = tokenizeIndonesianSentence(sent.meaning);
   const distractorWords = sentencePool
     .filter((s) => s.id !== sent.id)
@@ -1048,101 +1074,257 @@ function buildKanaSentenceTranslationQuestion(
   };
 }
 
+function extractSeedIdsFromAnswerIds<T>(
+  pool: T[],
+  getId: (item: T) => string,
+  getPrompts: (item: T) => string[],
+  seed?: DeckInitSeed
+): { seedUsedIds: string[]; softDeprioritizeIds: Set<string> } {
+  const seedUsedIds: string[] = [];
+  const softDeprioritizeIds = new Set<string>();
+  const answered = seed?.answeredRecords ?? [];
+  const priorSet = new Set((seed?.priorPrompts ?? []).map(normalizePromptKey).filter(Boolean));
+  const answeredPromptSet = new Set(
+    answered.map((r) => normalizePromptKey(r.prompt)).filter(Boolean)
+  );
+  const answeredRecordIds = answered.map((r) => r.id);
+
+  for (const item of pool) {
+    const id = getId(item);
+    const idToken = `-${id}-`;
+    const matchedById = answeredRecordIds.some((rid) => rid.includes(idToken));
+    const prompts = getPrompts(item).map(normalizePromptKey);
+    const matchedByPrompt = prompts.some((p) => p && answeredPromptSet.has(p));
+
+    if (matchedById || matchedByPrompt) {
+      seedUsedIds.push(id);
+    } else if (prompts.some((p) => p && priorSet.has(p))) {
+      softDeprioritizeIds.add(id);
+    }
+  }
+
+  return { seedUsedIds, softDeprioritizeIds };
+}
+
 export class QuestionDeckGenerator {
   private config: QuizConfig;
-  private charDeck: KanaItem[] = [];
-  private wordDeck: KanaWord[] = [];
-  private sentenceDeck: KanaSentence[] = [];
-  private lastPrompt = '';
+  private allKana: KanaItem[];
+  private charPool: KanaItem[];
+  private wordPool: KanaWord[];
+  private sentencePool: KanaSentence[];
+  private charDeck: SmartDeck<KanaItem>;
+  private wordDeck: SmartDeck<KanaWord>;
+  private sentenceDeck: SmartDeck<KanaSentence>;
+  private subRotator = new SubVariantRotator();
+  private promptGuard: PromptGuard;
+  private turn = 0;
   private lastFormat: ExerciseFormat | null = null;
+  private secondLastFormat: ExerciseFormat | null = null;
 
-  constructor(config: QuizConfig) {
+  constructor(config: QuizConfig, seed?: DeckInitSeed) {
     this.config = config;
-    this.refillCharDeck();
-    this.refillWordDeck();
-    this.refillSentenceDeck();
+    this.allKana = [...HIRAGANA_ITEMS, ...KATAKANA_ITEMS];
+    this.charPool = getAllKanaPool(this.config);
+    this.wordPool = getWordPool(this.config);
+    this.sentencePool = getSentencePool(this.config);
+
+    const charSeed = extractSeedIdsFromAnswerIds(
+      this.charPool,
+      (c) => c.id,
+      (c) => [c.char, c.romaji],
+      seed
+    );
+    const wordSeed = extractSeedIdsFromAnswerIds(
+      this.wordPool,
+      (w) => w.id,
+      (w) => [w.kana, w.meaning],
+      seed
+    );
+    const sentSeed = extractSeedIdsFromAnswerIds(
+      this.sentencePool,
+      (s) => s.id,
+      (s) => [s.kana, s.meaning],
+      seed
+    );
+
+    this.charDeck = new SmartDeck(this.charPool, {
+      getId: (c) => c.id,
+      seedUsedIds: charSeed.seedUsedIds,
+      softDeprioritizeIds: charSeed.softDeprioritizeIds,
+    });
+    this.wordDeck = new SmartDeck(this.wordPool, {
+      getId: (w) => w.id,
+      seedUsedIds: wordSeed.seedUsedIds,
+      softDeprioritizeIds: wordSeed.softDeprioritizeIds,
+    });
+    this.sentenceDeck = new SmartDeck(this.sentencePool, {
+      getId: (s) => s.id,
+      seedUsedIds: sentSeed.seedUsedIds,
+      softDeprioritizeIds: sentSeed.softDeprioritizeIds,
+    });
+
+    const initialPrompts = (seed?.answeredRecords ?? []).map((r) => r.prompt);
+    this.turn = initialPrompts.length;
+    this.promptGuard = new PromptGuard(initialPrompts, 64);
   }
 
-  private refillCharDeck() {
-    this.charDeck = shuffleArray(getAllKanaPool(this.config));
-  }
+  private pickType(chosenFormat: ExerciseFormat): 'char' | 'word' | 'sentence' {
+    if (
+      this.config.questionType === 'char' ||
+      this.config.questionType === 'word' ||
+      this.config.questionType === 'sentence'
+    ) {
+      if (this.config.questionType === 'char' && this.charDeck.size === 0) return 'word';
+      return this.config.questionType;
+    }
 
-  private refillWordDeck() {
-    this.wordDeck = shuffleArray(getWordPool(this.config));
-  }
+    if (chosenFormat === 'complete_sentence' || chosenFormat === 'sentence_translation') {
+      return 'sentence';
+    }
 
-  private refillSentenceDeck() {
-    this.sentenceDeck = shuffleArray(getSentencePool(this.config));
+    if (this.config.category === 'special') {
+      const wAvail = Math.max(0.15, this.wordDeck.freshAvailability());
+      const sAvail =
+        this.sentenceDeck.freshAvailability() > 0 ? this.sentenceDeck.freshAvailability() : 0.15;
+      const total = wAvail + sAvail * 0.45;
+      return Math.random() * total < wAvail ? 'word' : 'sentence';
+    }
+
+    // Weighted by actual fresh remaining capacity so small sentence pool isn't over-burned
+    const charWeight =
+      this.charDeck.size === 0 ? 0 : 0.48 + this.charDeck.freshAvailability() * 0.85;
+    const wordWeight =
+      this.wordDeck.size === 0 ? 0 : 0.36 + this.wordDeck.freshAvailability() * 0.65;
+    const sentWeight =
+      this.sentenceDeck.size === 0 ? 0 : 0.14 + this.sentenceDeck.freshAvailability() * 0.35;
+
+    const total = charWeight + wordWeight + sentWeight;
+    if (total <= 0) return 'word';
+    let r = Math.random() * total;
+    r -= charWeight;
+    if (r <= 0) return 'char';
+    r -= wordWeight;
+    if (r <= 0) return 'word';
+    return 'sentence';
   }
 
   public nextQuestion(): QuizQuestion {
     const enabledFormats = normalizeExerciseFormats(this.config.exerciseFormats);
     const configuredDiff = normalizeDifficulty(this.config.difficulty);
-    const allKana = [...HIRAGANA_ITEMS, ...KATAKANA_ITEMS];
-    const charPool = getAllKanaPool(this.config);
-    const wordPool = getWordPool(this.config);
-    const sentencePool = getSentencePool(this.config);
+
+    const charOrWordFresh =
+      this.charDeck.freshAvailability() > 0 || this.wordDeck.freshAvailability() > 0;
+    const sentenceFresh = this.sentenceDeck.freshAvailability() > 0;
+
+    const formatWeights: Partial<Record<ExerciseFormat, number>> = {};
+    if (this.config.questionType !== 'sentence' && charOrWordFresh && !sentenceFresh) {
+      // Deprioritize sentence-only formats once sentence pool is exhausted while chars/words remain fresh
+      formatWeights.complete_sentence = 0.22;
+      formatWeights.sentence_translation = 0.22;
+    }
 
     let question: QuizQuestion | null = null;
 
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      this.turn += 1;
       const diff = resolveQuestionDifficulty(configuredDiff);
-      const chosenFormat = pickNextFormat(enabledFormats, this.lastFormat, diff);
-      let chosenType: 'char' | 'word' | 'sentence';
-
-      if (
-        this.config.questionType === 'char' ||
-        this.config.questionType === 'word' ||
-        this.config.questionType === 'sentence'
-      ) {
-        chosenType = this.config.questionType;
-      } else if (this.config.category === 'special') {
-        chosenType = Math.random() < 0.7 ? 'word' : 'sentence';
-      } else {
-        const roll = Math.random();
-        if (roll < 0.45) chosenType = 'char';
-        else if (roll < 0.8) chosenType = 'word';
-        else chosenType = 'sentence';
-      }
-
-      if (chosenType === 'char' && this.charDeck.length === 0) {
-        chosenType = 'word';
-      }
+      const chosenFormat = pickNextFormat(
+        enabledFormats,
+        this.lastFormat,
+        diff,
+        formatWeights,
+        this.secondLastFormat
+      );
+      const chosenType = this.pickType(chosenFormat);
 
       if (chosenFormat === 'match_pairs') {
-        question = buildKanaMatchPairsQuestion(chosenType, charPool, wordPool, this.config, diff);
+        question = buildKanaMatchPairsQuestion(
+          chosenType,
+          this.charDeck,
+          this.wordDeck,
+          this.wordPool,
+          this.config,
+          diff,
+          this.turn
+        );
       } else if (chosenFormat === 'word_selection') {
-        question = buildKanaWordSelectionQuestion(chosenType, charPool, wordPool, allKana, diff);
+        question = buildKanaWordSelectionQuestion(
+          chosenType,
+          this.charDeck,
+          this.wordDeck,
+          this.allKana,
+          diff,
+          this.turn
+        );
       } else if (chosenFormat === 'word_bank') {
-        question = buildKanaWordBankQuestion(chosenType, wordPool, sentencePool, allKana, diff);
+        question = buildKanaWordBankQuestion(
+          chosenType,
+          this.wordDeck,
+          this.sentenceDeck,
+          this.sentencePool,
+          this.allKana,
+          diff,
+          this.turn
+        );
       } else if (chosenFormat === 'fill_blank') {
-        question = buildKanaFillBlankQuestion(chosenType, wordPool, sentencePool, allKana, diff);
+        question = buildKanaFillBlankQuestion(
+          chosenType,
+          this.wordDeck,
+          this.sentenceDeck,
+          this.sentencePool,
+          this.allKana,
+          diff,
+          this.turn,
+          this.subRotator
+        );
       } else if (chosenFormat === 'complete_sentence') {
-        question = buildKanaCompleteSentenceQuestion(sentencePool, wordPool, diff);
+        question = buildKanaCompleteSentenceQuestion(
+          this.sentenceDeck,
+          this.sentencePool,
+          this.wordDeck,
+          diff,
+          this.turn
+        );
       } else if (chosenFormat === 'sentence_translation') {
-        question = buildKanaSentenceTranslationQuestion(sentencePool, diff);
+        question = buildKanaSentenceTranslationQuestion(
+          this.sentenceDeck,
+          this.sentencePool,
+          diff,
+          this.turn
+        );
       } else {
-        if (chosenType === 'char') {
-          if (this.charDeck.length === 0) this.refillCharDeck();
-          question = buildCharMcqQuestion(this.charDeck.pop()!, allKana, diff);
+        if (chosenType === 'char' && this.charDeck.size > 0) {
+          question = buildCharMcqQuestion(
+            this.charDeck.draw(this.turn)!,
+            this.allKana,
+            diff,
+            this.subRotator
+          );
         } else if (chosenType === 'word') {
-          if (this.wordDeck.length === 0) this.refillWordDeck();
-          question = buildWordMcqQuestion(this.wordDeck.pop()!, diff);
+          question = buildWordMcqQuestion(
+            this.wordDeck.draw(this.turn) ?? KANA_WORDS[0],
+            diff
+          );
         } else {
-          if (this.sentenceDeck.length === 0) this.refillSentenceDeck();
-          question = buildSentenceMcqQuestion(this.sentenceDeck.pop()!, diff);
+          question = buildSentenceMcqQuestion(
+            this.sentenceDeck.draw(this.turn) ?? KANA_SENTENCES[0],
+            diff,
+            this.subRotator
+          );
         }
       }
 
-      if (question && question.prompt !== this.lastPrompt) {
-        this.lastPrompt = question.prompt;
+      if (question && !this.promptGuard.hasSeenRecently(question.prompt)) {
+        this.promptGuard.record(question.prompt);
+        this.secondLastFormat = this.lastFormat;
         this.lastFormat = question.format;
         return question;
       }
     }
 
     const fallback = question!;
-    this.lastPrompt = fallback.prompt;
+    this.promptGuard.record(fallback.prompt);
+    this.secondLastFormat = this.lastFormat;
     this.lastFormat = fallback.format;
     return fallback;
   }

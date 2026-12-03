@@ -5,6 +5,23 @@ export type N5VocabCategory =
   | 'waktu_angka'
   | 'ungkapan';
 
+export interface N5VocabQuizHints {
+  altDisplayForReading?: string;
+  confusableKana?: string[];
+  confusableKanji?: string[];
+  confusableMeanings?: string[];
+  confusableEndings?: string[];
+  wordBankChunks?: string[];
+  blankChallenge?: {
+    prompt: string;
+    before: string;
+    after: string;
+    correct: string;
+    distractors: string[];
+    sub: string;
+  };
+}
+
 export interface N5VocabItem {
   id: string;
   kana: string;
@@ -18,6 +35,7 @@ export interface N5VocabItem {
     romaji: string;
     id: string;
   };
+  quizHints?: N5VocabQuizHints;
 }
 
 export const N5_VOCAB_CATEGORY_LABELS: Record<N5VocabCategory | 'all', string> = {
