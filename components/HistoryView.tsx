@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
+import { User } from 'firebase/auth';
 import {
   CheckCircle2,
   ChevronLeft,
@@ -13,22 +14,30 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
-import { QuizSessionSummary } from '@/lib/cookie-session';
+import { LifetimeStats, N5ProgressState, QuizSessionSummary } from '@/lib/cookie-session';
 import { CATEGORY_LABELS, KanaCategory } from '@/lib/kana-data';
+import { AppView } from './Navbar';
 import { HistoryLoadingSkeleton } from './LoadingSkeleton';
+import UserMiniDashboard from './UserMiniDashboard';
 
 interface HistoryViewProps {
+  authUser: User | null;
+  stats: LifetimeStats;
   history: QuizSessionSummary[];
+  n5Progress: N5ProgressState;
+  sessionExpiresAt: number | null;
   totalSessionsCount?: number;
   isCloudSynced: boolean;
   isLoading: boolean;
   hasMoreCloud?: boolean;
   isLoadingMoreCloud?: boolean;
   onLoadMoreCloud?: () => Promise<void> | void;
+  onNavigate: (view: AppView) => void;
   onInspectSession: (summary: QuizSessionSummary) => void;
   onStartQuiz: () => void;
   onClearAllData: () => void;
   onOpenAuth: () => void;
+  onOpenShareReport?: () => void;
 }
 
 type ModuleFilter = 'all' | 'kana' | 'n5_vocab' | 'n5_kanji' | 'n5_bunpou';
@@ -86,17 +95,23 @@ function getPaginationTokens(current: number, total: number): (number | 'ellipsi
 }
 
 export default function HistoryView({
+  authUser,
+  stats,
   history,
+  n5Progress,
+  sessionExpiresAt,
   totalSessionsCount,
   isCloudSynced,
   isLoading,
   hasMoreCloud = false,
   isLoadingMoreCloud = false,
   onLoadMoreCloud,
+  onNavigate,
   onInspectSession,
   onStartQuiz,
   onClearAllData,
   onOpenAuth,
+  onOpenShareReport,
 }: HistoryViewProps) {
   const [confirmClear, setConfirmClear] = useState(false);
   const [moduleFilter, setModuleFilter] = useState<ModuleFilter>('all');
@@ -198,12 +213,12 @@ export default function HistoryView({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1.5">
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#18181B]">
-            Riwayat Latihan
+            Riwayat &amp; Ringkasan Belajar
           </h1>
           <p className="text-sm sm:text-base text-[#64748B]">
             {isCloudSynced
-              ? 'Skor dan pembahasan tersinkronisasi aman ke Cloud Firestore akun Anda.'
-              : 'Tersimpan lokal di browser Anda. Masuk dengan Google/Email agar riwayat ikut tersimpan di cloud.'}
+              ? 'Pantau ringkasan belajar, grafik skor, dan pembahasan seluruh sesi latihan Anda.'
+              : 'Ringkasan belajar dan riwayat sesi tersimpan lokal di browser Anda. Masuk Google/Email untuk simpan lintas perangkat.'}
           </p>
           {!isCloudSynced && (
             <button
@@ -212,7 +227,7 @@ export default function HistoryView({
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D9381E] hover:underline cursor-pointer pt-0.5"
             >
               <Cloud className="w-3.5 h-3.5" />
-              <span>Aktifkan Sinkronisasi Cloud</span>
+              <span>Masuk untuk Simpan Lintas Perangkat</span>
             </button>
           )}
         </div>
@@ -255,9 +270,33 @@ export default function HistoryView({
         )}
       </div>
 
+      {/* Unified Account Dashboard & Ringkasan Belajar */}
+      {!isLoading && (
+        <UserMiniDashboard
+          user={authUser}
+          stats={stats}
+          history={history}
+          n5Progress={n5Progress}
+          sessionExpiresAt={sessionExpiresAt}
+          onNavigate={onNavigate}
+          onInspectSession={onInspectSession}
+          onOpenAuth={onOpenAuth}
+          onOpenShareReport={onOpenShareReport}
+        />
+      )}
+
       {/* Filter, Sort & Page Size Toolbar */}
       {!isLoading && history.length > 0 && (
-        <section className="bg-white border border-[#E7E5E0] rounded-2xl p-3.5 sm:p-4 space-y-3">
+        <div className="space-y-3 pt-2">
+          <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-[#18181B]">
+              Daftar Sesi Latihan
+            </h2>
+            <p className="text-xs sm:text-sm text-[#64748B]">
+              Ketuk salah satu sesi untuk memeriksa kunci jawaban dan pembahasan lengkap.
+            </p>
+          </div>
+          <section className="bg-white border border-[#E7E5E0] rounded-2xl p-3.5 sm:p-4 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 sm:gap-3 items-center">
             <div className="sm:col-span-5">
               <label htmlFor="history-module-filter" className="sr-only">
@@ -352,7 +391,8 @@ export default function HistoryView({
               </button>
             )}
           </div>
-        </section>
+          </section>
+        </div>
       )}
 
       {isLoading ? (

@@ -32,6 +32,7 @@ import {
 import { DIFFICULTY_META, EXERCISE_FORMAT_META } from '@/lib/quiz-engine';
 import { N5BucketId } from '@/lib/firestore-service';
 import { speakJapanese, useSpeechSupported } from '@/lib/speech';
+import { detectKanaScript, getKanaStrokes } from '@/lib/kana-strokes';
 import { JlptN5Skeleton } from './LoadingSkeleton';
 import KanaStrokeAnimator from './KanaStrokeAnimator';
 import type { N5VocabCategory, N5VocabItem } from '@/lib/n5-vocab-data';
@@ -59,6 +60,11 @@ interface LoadedN5Data {
 const DURATION_OPTIONS: QuizDurationMinutes[] = [1, 5, 10, 20, 30];
 const PAGE_SIZE_COMPACT = 24;
 const PAGE_SIZE_GRAMMAR = 10;
+const IGNORED_WRITING_CHARS = new Set([' ', '/', '・', '　', '〜', '~']);
+
+function extractWritableChars(text: string): string[] {
+  return Array.from(text).filter((ch) => !IGNORED_WRITING_CHARS.has(ch));
+}
 
 export default function JlptN5Hub({
   n5Progress,
@@ -80,6 +86,15 @@ export default function JlptN5Hub({
   const [selectedFormats, setSelectedFormats] = useState<ExerciseFormat[]>(ALL_EXERCISE_FORMATS);
   const [kanjiStrokesMap, setKanjiStrokesMap] = useState<Record<string, string[]>>({});
   const [writingKanji, setWritingKanji] = useState<N5KanjiItem | null>(null);
+  const [writingVocab, setWritingVocab] = useState<N5VocabItem | null>(null);
+  const [vocabFormMode, setVocabFormMode] = useState<'primary' | 'kana'>('primary');
+  const [vocabCharIdx, setVocabCharIdx] = useState(0);
+
+  const openVocabWriting = (item: N5VocabItem) => {
+    setWritingVocab(item);
+    setVocabFormMode('primary');
+    setVocabCharIdx(0);
+  };
 
   // Lazy-load JLPT N5 curriculum chunks only when user opens JLPT N5 view
   useEffect(() => {
@@ -89,7 +104,8 @@ export default function JlptN5Hub({
       import('@/lib/n5-kanji-data'),
       import('@/lib/n5-grammar-data'),
       import('@/lib/kanji-strokes'),
-    ]).then(([vocabMod, kanjiMod, grammarMod, strokeMod]) => {
+      import('@/lib/vocab-kanji-strokes'),
+    ]).then(([vocabMod, kanjiMod, grammarMod, strokeMod, vocabStrokeMod]) => {
       if (!active) return;
       setData({
         vocab: vocabMod.N5_VOCAB_ITEMS,
@@ -99,7 +115,10 @@ export default function JlptN5Hub({
         grammar: grammarMod.N5_GRAMMAR_ITEMS,
         grammarLabels: grammarMod.N5_GRAMMAR_CATEGORY_LABELS,
       });
-      setKanjiStrokesMap(strokeMod.KANJI_STROKES);
+      setKanjiStrokesMap({
+        ...strokeMod.KANJI_STROKES,
+        ...vocabStrokeMod.VOCAB_KANJI_STROKES,
+      });
     });
     return () => {
       active = false;
@@ -612,9 +631,14 @@ export default function JlptN5Hub({
                     <div className="space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="font-jp text-2xl font-bold text-[#18181B] break-words">
+                          <button
+                            type="button"
+                            onClick={() => openVocabWriting(item)}
+                            aria-label={`Buka animasi cara menulis kosakata ${item.kanji ? item.kanji : item.kana}`}
+                            className="font-jp text-2xl font-bold text-[#18181B] hover:text-[#D9381E] transition-colors break-words text-left cursor-pointer"
+                          >
                             {item.kanji ? item.kanji : item.kana}
-                          </div>
+                          </button>
                           <div className="text-xs text-[#64748B] mt-0.5">
                             {item.kanji ? `${item.kana} · ` : ''}
                             <span className="font-medium text-[#D9381E]">{item.romaji}</span>
@@ -647,18 +671,29 @@ export default function JlptN5Hub({
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onToggleMastered('vocab', item.id)}
-                      className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                        mastered
-                          ? 'bg-[#059669] text-white border-[#059669]'
-                          : 'bg-[#FAF9F6] text-[#52525B] border-[#E7E5E0] hover:border-[#18181B]'
-                      }`}
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>{mastered ? 'Sudah Hafal' : 'Tandai Hafal'}</span>
-                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openVocabWriting(item)}
+                        className="min-h-[40px] px-2.5 py-1.5 rounded-xl border border-[#E7E5E0] bg-[#FAF9F6] hover:bg-[#F0EEE9] hover:border-[#D9381E]/50 text-xs font-semibold text-[#18181B] flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <PenTool className="w-3.5 h-3.5 text-[#D9381E] shrink-0" />
+                        <span>Animasi &amp; Tulis</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onToggleMastered('vocab', item.id)}
+                        className={`min-h-[40px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                          mastered
+                            ? 'bg-[#059669] text-white border-[#059669]'
+                            : 'bg-[#FAF9F6] text-[#52525B] border-[#E7E5E0] hover:border-[#18181B]'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                        <span>{mastered ? 'Sudah Hafal' : 'Tandai Hafal'}</span>
+                      </button>
+                    </div>
                   </article>
                 );
               })}
@@ -1046,6 +1081,292 @@ export default function JlptN5Hub({
                     >
                       <span className="truncate">
                         {nextKanji ? `${nextKanji.char} (${nextKanji.meaning})` : 'Akhir'}
+                      </span>
+                      <ChevronRight className="w-4 h-4 shrink-0" />
+                    </button>
+                  </div>
+                )}
+              </motion.div>
+            </div>
+          );
+        })()}
+      </AnimatePresence>
+
+      {/* Kosakata Writing Animation & Freehand Tracing Dialog / Mobile Bottom Sheet */}
+      <AnimatePresence>
+        {writingVocab && (() => {
+          const vocabList = (activeTab === 'vocab' ? (filteredItems as N5VocabItem[]) : data.vocab);
+          const currentIdx = vocabList.findIndex((v) => v.id === writingVocab.id);
+          const prevVocab = currentIdx > 0 ? vocabList[currentIdx - 1] : null;
+          const nextVocab =
+            currentIdx >= 0 && currentIdx < vocabList.length - 1 ? vocabList[currentIdx + 1] : null;
+          const isMastered = (n5Progress.vocab || []).includes(writingVocab.id);
+
+          const hasKanjiForm = Boolean(writingVocab.kanji && writingVocab.kanji !== writingVocab.kana);
+          const activeWord =
+            hasKanjiForm && vocabFormMode === 'primary' ? writingVocab.kanji! : writingVocab.kana;
+          const writableChars = extractWritableChars(activeWord);
+          const safeCharIdx = Math.min(vocabCharIdx, Math.max(0, writableChars.length - 1));
+          const activeChar = writableChars[safeCharIdx] ?? writingVocab.kana[0];
+
+          const getCharStrokeInfo = (ch: string) => {
+            const kPaths = kanjiStrokesMap[ch];
+            if (kPaths && kPaths.length > 0) {
+              return {
+                isKanji: true,
+                strokes: kPaths,
+                viewBox: '0 0 109 109',
+                script: 'hiragana' as const,
+              };
+            }
+            const detected = detectKanaScript(ch);
+            return {
+              isKanji: false,
+              strokes: getKanaStrokes(ch, detected),
+              viewBox: '0 0 100 100',
+              script: detected,
+            };
+          };
+
+          const activeCharInfo = getCharStrokeInfo(activeChar);
+          const totalWordStrokes = writableChars.reduce(
+            (sum, ch) => sum + getCharStrokeInfo(ch).strokes.length,
+            0
+          );
+
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-end md:items-center justify-center md:p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Latihan menulis kosakata ${writingVocab.kanji || writingVocab.kana}`}
+            >
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setWritingVocab(null)}
+                className="fixed inset-0 bg-black/45 backdrop-blur-xs"
+              />
+
+              <motion.div
+                initial={{ y: 40, opacity: 0 }}
+                animate={{ y: 0, opacity: 1 }}
+                exit={{ y: 40, opacity: 0 }}
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="relative z-10 w-full md:max-w-lg max-h-[90vh] overflow-y-auto bg-white rounded-t-3xl md:rounded-2xl p-5 sm:p-6 pb-8 md:pb-6 space-y-4 border border-[#E7E5E0] shadow-xl"
+              >
+                <div className="md:hidden w-10 h-1.5 bg-[#D4D4D8] rounded-full mx-auto -mt-1" />
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#64748B] tabular-nums">
+                    Kosakata JLPT N5 · {writingVocab.pos} · {totalWordStrokes} Total Goresan
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setWritingVocab(null)}
+                    aria-label="Tutup latihan menulis kosakata"
+                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#64748B] hover:text-[#18181B] hover:bg-[#FAF9F6] cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {/* Vocabulary Identity & Quick Actions */}
+                <div className="flex items-start justify-between gap-3 border-b border-[#F0EEE9] pb-4">
+                  <div className="min-w-0 space-y-1">
+                    <h2 className="font-jp text-2xl sm:text-3xl font-bold text-[#18181B] break-words leading-tight">
+                      {writingVocab.kanji ? writingVocab.kanji : writingVocab.kana}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[#64748B]">
+                      {writingVocab.kanji ? `${writingVocab.kana} · ` : ''}
+                      <span className="font-semibold text-[#D9381E]">{writingVocab.romaji}</span>
+                    </p>
+                    <p className="text-sm font-semibold text-[#18181B]">{writingVocab.meaning}</p>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 shrink-0">
+                    {speechSupported && (
+                      <button
+                        type="button"
+                        onClick={() => speakJapanese(writingVocab.kana)}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-semibold text-white bg-[#D9381E] hover:bg-[#B92B14] rounded-lg cursor-pointer"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>Dengar</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onToggleMastered('vocab', writingVocab.id)}
+                      className={`inline-flex items-center justify-center gap-1 min-h-[34px] px-2.5 py-1 text-[11px] font-semibold rounded-lg border cursor-pointer ${
+                        isMastered
+                          ? 'bg-[#059669] text-white border-[#059669]'
+                          : 'bg-[#FAF9F6] text-[#52525B] border-[#E7E5E0]'
+                      }`}
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>{isMastered ? 'Hafal' : 'Tandai'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Kanji vs Kana Script Toggle (for words with Kanji form) */}
+                {hasKanjiForm && (
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#F0EEE9] rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVocabFormMode('primary');
+                        setVocabCharIdx(0);
+                      }}
+                      className={`min-h-[36px] px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors truncate cursor-pointer ${
+                        vocabFormMode === 'primary'
+                          ? 'bg-white text-[#18181B] shadow-xs'
+                          : 'text-[#64748B] hover:text-[#18181B]'
+                      }`}
+                    >
+                      Penulisan ({writingVocab.kanji})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVocabFormMode('kana');
+                        setVocabCharIdx(0);
+                      }}
+                      className={`min-h-[36px] px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors truncate cursor-pointer ${
+                        vocabFormMode === 'kana'
+                          ? 'bg-white text-[#18181B] shadow-xs'
+                          : 'text-[#64748B] hover:text-[#18181B]'
+                      }`}
+                    >
+                      Bacaan Kana ({writingVocab.kana})
+                    </button>
+                  </div>
+                )}
+
+                {/* Interactive Character Sequence Stepper */}
+                <div className="bg-[#FAF9F6] border border-[#E7E5E0] rounded-xl p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-[#64748B]">
+                      Karakter <strong className="text-[#18181B]">{safeCharIdx + 1}</strong> dari{' '}
+                      <strong className="text-[#18181B]">{writableChars.length}</strong>:{' '}
+                      <span className="font-jp font-bold text-[#D9381E]">{activeChar}</span>
+                    </span>
+                    <div className="inline-flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={safeCharIdx <= 0}
+                        onClick={() => setVocabCharIdx((idx) => Math.max(0, idx - 1))}
+                        aria-label="Karakter sebelumnya"
+                        className="w-7 h-7 rounded-lg bg-white border border-[#E7E5E0] flex items-center justify-center text-[#18181B] disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={safeCharIdx >= writableChars.length - 1}
+                        onClick={() =>
+                          setVocabCharIdx((idx) => Math.min(writableChars.length - 1, idx + 1))
+                        }
+                        aria-label="Karakter berikutnya"
+                        className="w-7 h-7 rounded-lg bg-white border border-[#E7E5E0] flex items-center justify-center text-[#18181B] disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {writableChars.map((ch, idx) => {
+                      const selected = idx === safeCharIdx;
+                      const info = getCharStrokeInfo(ch);
+                      return (
+                        <button
+                          key={`${ch}-${idx}`}
+                          type="button"
+                          onClick={() => setVocabCharIdx(idx)}
+                          aria-label={`Pilih karakter ${idx + 1}: ${ch}`}
+                          className={`min-w-[44px] min-h-[44px] px-2 py-1 rounded-xl border flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                            selected
+                              ? 'bg-[#18181B] text-white border-[#18181B]'
+                              : 'bg-white text-[#18181B] border-[#E7E5E0] hover:border-[#D9381E]/60'
+                          }`}
+                        >
+                          <span className="font-jp text-lg font-bold leading-none">{ch}</span>
+                          <span
+                            className={`text-[9px] tabular-nums mt-0.5 ${
+                              selected ? 'text-white/80' : 'text-[#71717A]'
+                            }`}
+                          >
+                            {info.strokes.length}g
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Stroke Order Animation + Tracing Canvas */}
+                <KanaStrokeAnimator
+                  key={`vocab-anim-${writingVocab.id}-${vocabFormMode}-${safeCharIdx}-${activeChar}`}
+                  char={activeChar}
+                  script={activeCharInfo.script}
+                  strokes={activeCharInfo.isKanji ? activeCharInfo.strokes : undefined}
+                  viewBox={activeCharInfo.viewBox}
+                />
+
+                {/* Example Sentence */}
+                {writingVocab.example && (
+                  <div className="pt-3 border-t border-[#F0EEE9] space-y-2">
+                    <p className="text-xs font-semibold text-[#64748B]">Contoh Penggunaan:</p>
+                    <button
+                      type="button"
+                      onClick={() => speakJapanese(writingVocab.example!.jp)}
+                      className="w-full text-left p-3 rounded-xl bg-[#FAF9F6] hover:bg-[#F0EEE9] border border-[#E7E5E0] flex items-center justify-between gap-2.5 cursor-pointer"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="font-jp text-sm font-bold text-[#18181B] break-words">
+                          {writingVocab.example.jp}
+                        </p>
+                        <p className="text-xs text-[#D9381E] break-words">
+                          {writingVocab.example.romaji}
+                        </p>
+                        <p className="text-xs text-[#64748B] break-words">
+                          {writingVocab.example.id}
+                        </p>
+                      </div>
+                      {speechSupported && <Volume2 className="w-4 h-4 text-[#64748B] shrink-0" />}
+                    </button>
+                  </div>
+                )}
+
+                {/* Prev / Next Kosakata Switcher */}
+                {(prevVocab || nextVocab) && (
+                  <div className="grid grid-cols-2 gap-2.5 pt-3 border-t border-[#F0EEE9]">
+                    <button
+                      type="button"
+                      disabled={!prevVocab}
+                      onClick={() => prevVocab && openVocabWriting(prevVocab)}
+                      className="min-h-[42px] px-3 py-2 rounded-xl border border-[#E7E5E0] bg-[#FAF9F6] hover:bg-[#F0EEE9] text-xs font-semibold text-[#18181B] inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                    >
+                      <ChevronLeft className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        {prevVocab
+                          ? `${prevVocab.kanji || prevVocab.kana} (${prevVocab.meaning})`
+                          : 'Awal'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!nextVocab}
+                      onClick={() => nextVocab && openVocabWriting(nextVocab)}
+                      className="min-h-[42px] px-3 py-2 rounded-xl border border-[#E7E5E0] bg-[#FAF9F6] hover:bg-[#F0EEE9] text-xs font-semibold text-[#18181B] inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                    >
+                      <span className="truncate">
+                        {nextVocab
+                          ? `${nextVocab.kanji || nextVocab.kana} (${nextVocab.meaning})`
+                          : 'Akhir'}
                       </span>
                       <ChevronRight className="w-4 h-4 shrink-0" />
                     </button>

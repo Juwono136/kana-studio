@@ -59,6 +59,8 @@ import AuthModal from './AuthModal';
 import StartQuizConfirmModal from './StartQuizConfirmModal';
 import FirebaseErrorBoundary from './FirebaseErrorBoundary';
 import { CloudSyncBanner } from './LoadingSkeleton';
+import { FeedbackDonateModal } from './FeedbackDonateSection';
+import RaportShareModal, { RaportVerificationModal } from './RaportShareModal';
 
 function finalizeSession(active: ActiveQuizSession): QuizSessionSummary {
   const now = Date.now();
@@ -184,6 +186,9 @@ function KanaStudioContent() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [supportModalOpen, setSupportModalOpen] = useState(false);
+  const [raportShareTimestamp, setRaportShareTimestamp] = useState<number>(0);
+  const [sharedRaportToken, setSharedRaportToken] = useState<string | null>(null);
   const [pendingStartConfig, setPendingStartConfig] = useState<QuizConfig | null>(null);
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
@@ -215,6 +220,14 @@ function KanaStudioContent() {
       setStats(loadLifetimeStats());
       setHistory(loadSessionHistory());
       setN5Progress(loadLocalN5Progress());
+
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const token = params.get('raport');
+        if (token) {
+          setSharedRaportToken(token);
+        }
+      }
     }, 0);
 
     const clockInterval = window.setInterval(() => {
@@ -264,7 +277,7 @@ function KanaStudioContent() {
     } catch (error) {
       if (isQuotaExceededError(error)) {
         setSyncNotice(
-          'Kuota harian gratis Firestore tercapai. Latihan tetap berjalan dengan penyimpanan lokal.'
+          'Batas harian penyimpanan akun tercapai. Latihan tetap berjalan dengan penyimpanan lokal.'
         );
       } else {
         throw error;
@@ -572,17 +585,9 @@ function KanaStudioContent() {
           >
             {view === 'home' && (
               <HeroSection
-                stats={stats}
-                history={history}
-                n5Progress={n5Progress}
                 hasActiveSession={hasValidActiveSession}
-                isCloudSynced={isCloudSynced}
-                authUser={authUser}
-                sessionExpiresAt={sessionExpiresAt}
                 onStartQuiz={handleHeroQuickStart}
                 onNavigate={navigateTo}
-                onInspectSession={handleInspectHistorySession}
-                onOpenAuth={() => setAuthModalOpen(true)}
               />
             )}
 
@@ -646,17 +651,23 @@ function KanaStudioContent() {
 
             {view === 'history' && (
               <HistoryView
+                authUser={authUser}
+                stats={stats}
                 history={history}
+                n5Progress={n5Progress}
+                sessionExpiresAt={sessionExpiresAt}
                 totalSessionsCount={stats.totalSessions}
                 isCloudSynced={isCloudSynced}
                 isLoading={isCloudSyncing}
                 hasMoreCloud={hasMoreCloudHistory}
                 isLoadingMoreCloud={isLoadingMoreHistory}
                 onLoadMoreCloud={handleLoadMoreCloudHistory}
+                onNavigate={navigateTo}
                 onInspectSession={handleInspectHistorySession}
                 onStartQuiz={() => navigateTo('setup')}
                 onClearAllData={handleClearAllCookieData}
                 onOpenAuth={() => setAuthModalOpen(true)}
+                onOpenShareReport={() => setRaportShareTimestamp(Date.now())}
               />
             )}
           </motion.div>
@@ -681,11 +692,23 @@ function KanaStudioContent() {
                 Katakana &amp; JLPT N5 Bahasa Jepang
               </span>
             </div>
-            <span className="shrink-0">
-              {isCloudSynced
-                ? 'Tersinkronisasi aman dengan Firebase Cloud Firestore'
-                : 'Mode Tamu · Tersimpan lokal (Masuk Google/Email untuk sinkronisasi cloud)'}
-            </span>
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSupportModalOpen(true)}
+                className="font-medium text-[#52525B] hover:text-[#D9381E] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Masukan &amp; Dukungan
+              </button>
+              <span aria-hidden="true" className="text-[#CBD5E1]">
+                ·
+              </span>
+              <span className="whitespace-nowrap">
+                {isCloudSynced
+                  ? 'Progres tersimpan aman di akun Anda'
+                  : 'Mode Tamu · Progres tersimpan lokal'}
+              </span>
+            </div>
           </div>
         </footer>
       )}
@@ -714,6 +737,32 @@ function KanaStudioContent() {
           }
         }}
         localStatsCount={history.length}
+      />
+
+      <FeedbackDonateModal
+        isOpen={supportModalOpen}
+        onClose={() => setSupportModalOpen(false)}
+      />
+
+      <RaportShareModal
+        isOpen={raportShareTimestamp > 0}
+        onClose={() => setRaportShareTimestamp(0)}
+        user={authUser}
+        stats={stats}
+        history={history}
+        n5Progress={n5Progress}
+        generatedAt={raportShareTimestamp}
+      />
+
+      <RaportVerificationModal
+        token={sharedRaportToken}
+        onClose={() => {
+          setSharedRaportToken(null);
+          if (typeof window !== 'undefined' && window.location.search.includes('raport=')) {
+            const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+            window.history.replaceState({}, '', cleanUrl);
+          }
+        }}
       />
     </div>
   );

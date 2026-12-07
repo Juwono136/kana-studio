@@ -471,6 +471,35 @@ const SMALL_YOON_BASE: Record<string, string> = {
   'ョ': 'ヨ',
 };
 
+const SMALL_KANA_BASE: Record<string, string> = {
+  'っ': 'つ',
+  'ゃ': 'や',
+  'ゅ': 'ゆ',
+  'ょ': 'よ',
+  'ぁ': 'あ',
+  'ぃ': 'い',
+  'ぅ': 'う',
+  'ぇ': 'え',
+  'ぉ': 'お',
+  'ゎ': 'わ',
+  'ッ': 'ツ',
+  'ャ': 'ヤ',
+  'ュ': 'ユ',
+  'ョ': 'ヨ',
+  'ァ': 'ア',
+  'ィ': 'イ',
+  'ゥ': 'ウ',
+  'ェ': 'エ',
+  'ォ': 'オ',
+  'ヮ': 'ワ',
+};
+
+const CHOONPU_STROKES: StrokeList = ['M 18 50 Q 50 48 82 50'];
+
+export function detectKanaScript(ch: string): KanaScript {
+  return /[\u30A0-\u30FF]/.test(ch) ? 'katakana' : 'hiragana';
+}
+
 const DAKUTEN_STROKES: StrokeList = [
   'M 78 14 Q 82 20 84 26',
   'M 88 12 Q 92 18 94 24',
@@ -522,8 +551,23 @@ function transformSvgPath(d: string, scale: number, dx: number, dy: number): str
 }
 
 function getSingleCharStrokes(ch: string, script: KanaScript): StrokeList {
-  const dict = script === 'hiragana' ? HIRAGANA_STROKES : KATAKANA_STROKES;
+  if (ch === 'ー') return CHOONPU_STROKES;
+
+  const resolvedScript: KanaScript =
+    ch in KATAKANA_STROKES || (ch in DIACRITIC_BASE_MAP && /[\u30A0-\u30FF]/.test(ch))
+      ? 'katakana'
+      : ch in HIRAGANA_STROKES || (ch in DIACRITIC_BASE_MAP && /[\u3040-\u309F]/.test(ch))
+        ? 'hiragana'
+        : script;
+
+  const dict = resolvedScript === 'katakana' ? KATAKANA_STROKES : HIRAGANA_STROKES;
   if (dict[ch]) return dict[ch];
+
+  const smallBase = SMALL_KANA_BASE[ch];
+  if (smallBase) {
+    const baseDict = /[\u30A0-\u30FF]/.test(ch) ? KATAKANA_STROKES : HIRAGANA_STROKES;
+    return (baseDict[smallBase] ?? []).map((p) => transformSvgPath(p, 0.66, 16, 22));
+  }
 
   const diacritic = DIACRITIC_BASE_MAP[ch];
   if (diacritic) {

@@ -10,8 +10,9 @@ import {
   ChevronRight,
   Clock,
   Cloud,
-  History,
+  LogIn,
   Play,
+  Share2,
   ShieldAlert,
   TrendingUp,
 } from 'lucide-react';
@@ -25,7 +26,7 @@ import { N5_CURRICULUM_COUNTS } from '@/lib/n5-counts';
 import { AppView } from './Navbar';
 
 interface UserMiniDashboardProps {
-  user: User;
+  user: User | null;
   stats: LifetimeStats;
   history: QuizSessionSummary[];
   n5Progress: N5ProgressState;
@@ -33,6 +34,7 @@ interface UserMiniDashboardProps {
   onNavigate: (view: AppView) => void;
   onInspectSession: (summary: QuizSessionSummary) => void;
   onOpenAuth: () => void;
+  onOpenShareReport?: () => void;
 }
 
 type ModuleFilter = 'all' | QuizModule;
@@ -104,6 +106,7 @@ export default function UserMiniDashboard({
   onNavigate,
   onInspectSession,
   onOpenAuth,
+  onOpenShareReport,
 }: UserMiniDashboardProps) {
   const [moduleFilter, setModuleFilter] = useState<ModuleFilter>('all');
   const [chartMode, setChartMode] = useState<ChartMode>('bar');
@@ -111,8 +114,9 @@ export default function UserMiniDashboard({
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const trendTrackRef = useRef<HTMLDivElement | null>(null);
 
-  const displayName =
-    user.displayName?.trim() || user.email?.split('@')[0] || 'Pelajar Kana Studio';
+  const displayName = user
+    ? user.displayName?.trim() || user.email?.split('@')[0] || 'Pelajar'
+    : '';
 
   // Chronological (oldest -> newest) across all loaded history, filtered by selected module
   const chronologicalAll = useMemo(() => {
@@ -274,22 +278,33 @@ export default function UserMiniDashboard({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#F0EEE9] pb-4 sm:pb-5">
         <div className="space-y-1.5 min-w-0 flex-1">
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-1 sm:gap-x-2.5 text-xs font-medium">
-            {user.emailVerified ? (
-              <span className="inline-flex items-center gap-1.5 text-[#059669] min-w-0">
-                <Cloud className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Dashboard Akun · Tersinkronisasi Cloud</span>
-              </span>
+            {user ? (
+              user.emailVerified ? (
+                <span className="inline-flex items-center gap-1.5 text-[#059669] min-w-0">
+                  <Cloud className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Dashboard Akun · Penyimpanan Akun Aktif</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="inline-flex items-center gap-1.5 text-[#D97706] hover:underline text-left cursor-pointer"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                  <span>Email belum terverifikasi · Verifikasi untuk simpan lintas perangkat</span>
+                </button>
+              )
             ) : (
               <button
                 type="button"
                 onClick={onOpenAuth}
-                className="inline-flex items-center gap-1.5 text-[#D97706] hover:underline text-left cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-[#64748B] hover:text-[#D9381E] text-left cursor-pointer transition-colors"
               >
-                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                <span>Email belum terverifikasi · Aktifkan sinkronisasi cloud</span>
+                <LogIn className="w-3.5 h-3.5 shrink-0" />
+                <span>Mode Tamu · Progres tersimpan di browser ini</span>
               </button>
             )}
-            {sessionExpiresAt && (
+            {user && sessionExpiresAt && (
               <>
                 <span aria-hidden="true" className="hidden sm:inline text-[#CBD5E1]">
                   ·
@@ -303,23 +318,35 @@ export default function UserMiniDashboard({
           </div>
 
           <h2 className="font-display text-lg sm:text-2xl font-bold text-[#18181B] truncate">
-            Ringkasan Belajar, {displayName}
+            {user ? `Ringkasan Belajar, ${displayName}` : 'Ringkasan Belajar'}
           </h2>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex items-center gap-2.5 w-full md:w-auto shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate('history')}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium text-[#18181B] bg-[#FAF9F6] hover:bg-[#F0EEE9] border border-[#E7E5E0] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <History className="w-4 h-4 text-[#64748B] shrink-0" />
-            <span>Semua Riwayat</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto shrink-0">
+          {user && onOpenShareReport && (
+            <button
+              type="button"
+              onClick={onOpenShareReport}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#18181B] bg-[#FAF9F6] hover:bg-[#F0EEE9] border border-[#E7E5E0] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Share2 className="w-4 h-4 text-[#D9381E] shrink-0" />
+              <span>Bagikan Raport</span>
+            </button>
+          )}
+          {!user && (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium text-[#18181B] bg-[#FAF9F6] hover:bg-[#F0EEE9] border border-[#E7E5E0] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogIn className="w-4 h-4 text-[#64748B] shrink-0" />
+              <span>Masuk Akun</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onNavigate('setup')}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#D9381E] hover:bg-[#B92B14] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#D9381E] hover:bg-[#B92B14] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Play className="w-3.5 h-3.5 fill-current shrink-0" />
             <span>Mulai Latihan</span>

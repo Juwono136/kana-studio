@@ -12,26 +12,16 @@ import {
   Shuffle,
   Volume2,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
-import { LifetimeStats, N5ProgressState, QuizSessionSummary } from '@/lib/cookie-session';
 import { speakJapanese, useSpeechSupported } from '@/lib/speech';
 import { AppView } from './Navbar';
-import UserMiniDashboard from './UserMiniDashboard';
+import FeedbackDonateSection from './FeedbackDonateSection';
 
 interface HeroSectionProps {
-  stats: LifetimeStats;
-  history: QuizSessionSummary[];
-  n5Progress: N5ProgressState;
   hasActiveSession: boolean;
-  isCloudSynced: boolean;
-  authUser: User | null;
-  sessionExpiresAt: number | null;
   onStartQuiz: (preset?: {
     questionType?: 'all' | 'char' | 'word' | 'sentence';
   }) => void;
   onNavigate: (view: AppView) => void;
-  onInspectSession: (summary: QuizSessionSummary) => void;
-  onOpenAuth: () => void;
 }
 
 const PREVIEW_CARDS = [
@@ -44,31 +34,13 @@ const PREVIEW_CARDS = [
 ];
 
 export default function HeroSection({
-  stats,
-  history,
-  n5Progress,
   hasActiveSession,
-  isCloudSynced,
-  authUser,
-  sessionExpiresAt,
   onStartQuiz,
   onNavigate,
-  onInspectSession,
-  onOpenAuth,
 }: HeroSectionProps) {
   const [selectedPreviewIdx, setSelectedPreviewIdx] = useState(0);
   const speechSupported = useSpeechSupported();
   const activePreview = PREVIEW_CARDS[selectedPreviewIdx];
-
-  const accuracy =
-    stats.totalAnswered > 0
-      ? Math.round((stats.totalCorrect / stats.totalAnswered) * 100)
-      : 0;
-
-  const n5TotalMastered =
-    (n5Progress.vocab?.length || 0) +
-    (n5Progress.kanji?.length || 0) +
-    (n5Progress.bunpou?.length || 0);
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-8 pb-24 md:py-12 space-y-12 md:space-y-16">
@@ -193,66 +165,6 @@ export default function HeroSection({
           </div>
         </motion.div>
       </section>
-
-      {/* Logged-in User Mini Dashboard OR Guest 4-Column Metric Strip */}
-      {authUser ? (
-        <UserMiniDashboard
-          user={authUser}
-          stats={stats}
-          history={history}
-          n5Progress={n5Progress}
-          sessionExpiresAt={sessionExpiresAt}
-          onNavigate={onNavigate}
-          onInspectSession={onInspectSession}
-          onOpenAuth={onOpenAuth}
-        />
-      ) : (
-        <section aria-label="Ringkasan progres dan materi">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white border border-[#E7E5E0] rounded-2xl p-5 space-y-1">
-              <p className="text-xs font-medium text-[#64748B]">
-                {isCloudSynced ? 'Sesi Tersinkron (Cloud)' : 'Sesi Tersimpan (Lokal)'}
-              </p>
-              <p className="font-display text-2xl sm:text-3xl font-bold text-[#18181B] tabular-nums">
-                {stats.totalSessions}
-              </p>
-              <p className="text-xs text-[#71717A]">
-                {stats.totalAnswered > 0
-                  ? `${stats.totalAnswered} soal dijawab`
-                  : 'Belum ada sesi selesai'}
-              </p>
-            </div>
-
-            <div className="bg-white border border-[#E7E5E0] rounded-2xl p-5 space-y-1">
-              <p className="text-xs font-medium text-[#64748B]">Akurasi Keseluruhan</p>
-              <p className="font-display text-2xl sm:text-3xl font-bold text-[#18181B] tabular-nums">
-                {stats.totalAnswered > 0 ? `${accuracy}%` : '—'}
-              </p>
-              <p className="text-xs text-[#71717A]">
-                {stats.totalAnswered > 0
-                  ? `Skor terbaik ${stats.bestScore}%`
-                  : 'Mulai tes untuk melihat skor'}
-              </p>
-            </div>
-
-            <div className="bg-white border border-[#E7E5E0] rounded-2xl p-5 space-y-1">
-              <p className="text-xs font-medium text-[#64748B]">Hafalan JLPT N5</p>
-              <p className="font-display text-2xl sm:text-3xl font-bold text-[#18181B] tabular-nums">
-                {n5TotalMastered}
-              </p>
-              <p className="text-xs text-[#71717A]">Kosakata, 103 Kanji & Bunpou</p>
-            </div>
-
-            <div className="bg-white border border-[#E7E5E0] rounded-2xl p-5 space-y-1">
-              <p className="text-xs font-medium text-[#64748B]">Timer Latihan</p>
-              <p className="font-display text-2xl sm:text-3xl font-bold text-[#18181B] tabular-nums">
-                1–30m
-              </p>
-              <p className="text-xs text-[#71717A]">Soal acak tanpa batas waktu habis</p>
-            </div>
-          </div>
-        </section>
-      )}
 
       {/* Quick Mode Launcher Grid */}
       <section className="space-y-6">
@@ -384,6 +296,9 @@ export default function HeroSection({
           </button>
         </div>
       </section>
+
+      {/* Masukan & Dukungan Karya Section */}
+      <FeedbackDonateSection />
     </div>
   );
 }

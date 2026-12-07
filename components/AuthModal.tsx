@@ -352,8 +352,8 @@ export default function AuthModal({
                     <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#ECFDF5]/60 border border-[#A7F3D0] text-xs text-[#065F46] leading-relaxed">
                       <Cloud className="w-4 h-4 shrink-0 mt-0.5" />
                       <span>
-                        Sinkronisasi Cloud Firestore aktif. Riwayat sesi dan progres hafalan JLPT N5
-                        Anda tersimpan otomatis lintas perangkat.
+                        Penyimpanan akun aktif. Riwayat sesi dan progres hafalan JLPT N5 Anda
+                        tersimpan otomatis lintas perangkat.
                       </span>
                     </div>
                   ) : (
