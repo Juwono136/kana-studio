@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Image from 'next/image';
 import { User } from 'firebase/auth';
 import {
   BookOpen,
@@ -53,20 +54,38 @@ export default function Navbar({
     <>
       {/* Desktop & Mobile Top Bar */}
       <header className="sticky top-0 z-30 bg-[#FAF9F6]/90 backdrop-blur-md border-b border-[#E7E5E0]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-4 sm:gap-6">
-          {/* Zone 1: Brand wordmark */}
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-2 sm:gap-4 lg:gap-8">
+          {/* Zone 1: Brand icon & wordmark lockup */}
           <button
             type="button"
             onClick={() => onNavigate('home')}
-            className="font-display text-lg md:text-xl font-bold tracking-tight text-[#18181B] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9381E] rounded-md px-1 -ml-1"
+            aria-label="Kana Studio by Onigiroku — Ke Beranda"
+            className="group inline-flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9381E] rounded-lg px-1 -ml-1 py-1"
           >
-            Kana Studio
+            <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white border border-[#E7E5E0] flex items-center justify-center shrink-0 group-hover:border-[#D9381E]/40 transition-colors">
+              <Image
+                src="/assets/aistudio/onigiri_4cf004bb.png"
+                alt="Logo Kana Studio by Onigiroku"
+                width={20}
+                height={20}
+                referrerPolicy="no-referrer"
+                className="w-4 h-4 sm:w-5 sm:h-5 object-contain"
+              />
+            </span>
+            <span className="flex flex-col leading-none min-w-0">
+              <span className="font-display text-sm sm:text-base md:text-[17px] font-bold tracking-tight text-[#18181B] whitespace-nowrap">
+                Kana Studio
+              </span>
+              <span className="text-[10px] sm:text-[11px] font-medium tracking-wide text-[#71717A] whitespace-nowrap mt-0.5">
+                by Onigiroku
+              </span>
+            </span>
           </button>
 
           {/* Zone 2: Desktop Navigation Links */}
           <nav
             aria-label="Navigasi utama"
-            className="hidden md:flex items-center gap-6 text-sm font-medium"
+            className="hidden md:flex items-center gap-4 lg:gap-6 text-xs lg:text-sm font-medium"
           >
             {navItems.map((item) => {
               const active = isNavActive(item.id);
@@ -94,13 +113,13 @@ export default function Navbar({
           </nav>
 
           {/* Zone 3: Auth Status + Primary Action */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {!isQuizActive && (
               <button
                 type="button"
                 onClick={onOpenAuth}
                 aria-label={user ? `Akun ${userShortName}` : 'Masuk atau sinkronisasi cloud'}
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#18181B] bg-white hover:bg-[#F4F2ED] border border-[#E7E5E0] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-2 sm:px-3 py-1.5 text-xs font-medium text-[#18181B] bg-white hover:bg-[#F4F2ED] border border-[#E7E5E0] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {user ? (
                   <>
@@ -109,12 +128,12 @@ export default function Navbar({
                     ) : (
                       <UserIcon className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
                     )}
-                    <span className="max-w-[78px] sm:max-w-[110px] truncate">{userShortName}</span>
+                    <span className="max-w-[56px] sm:max-w-[110px] truncate">{userShortName}</span>
                   </>
                 ) : (
                   <>
                     <LogIn className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
-                    <span className="hidden xs:inline sm:inline">Masuk</span>
+                    <span className="hidden sm:inline">Masuk</span>
                   </>
                 )}
               </button>
@@ -128,7 +147,7 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={() => onNavigate(hasActiveSession ? 'quiz' : 'setup')}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#D9381E] hover:bg-[#B92B14] active:scale-[0.98] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9381E] focus-visible:ring-offset-2"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#D9381E] hover:bg-[#B92B14] active:scale-[0.98] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9381E] focus-visible:ring-offset-2"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span>{hasActiveSession ? 'Lanjut' : 'Mulai Latihan'}</span>

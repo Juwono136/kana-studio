@@ -2,20 +2,25 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Kana Studio — Latihan Hiragana & Katakana Bahasa Jepang',
+  title: 'Kana Studio by Onigiroku — Latihan Hiragana, Katakana & JLPT N5',
   description:
-    'Aplikasi belajar dan latihan huruf Hiragana & Katakana bahasa Jepang lengkap untuk pemula, responsif dan tersimpan di cookie sesi.',
+    'Aplikasi belajar dan latihan huruf Hiragana, Katakana, serta JLPT N5 (Kosakata, Kanji & Bunpou) lengkap oleh Onigiroku.',
+  icons: {
+    icon: [{ url: '/assets/aistudio/onigiri_4cf004bb.png', type: 'image/png' }],
+    shortcut: '/assets/aistudio/onigiri_4cf004bb.png',
+    apple: '/assets/aistudio/onigiri_4cf004bb.png',
+  },
   openGraph: {
-    title: 'Kana Studio — Latihan Hiragana & Katakana Bahasa Jepang',
+    title: 'Kana Studio by Onigiroku — Latihan Hiragana, Katakana & JLPT N5',
     description:
-      'Aplikasi belajar dan latihan huruf Hiragana & Katakana bahasa Jepang lengkap untuk pemula, responsif dan tersimpan di cookie sesi.',
+      'Aplikasi belajar dan latihan huruf Hiragana, Katakana, serta JLPT N5 (Kosakata, Kanji & Bunpou) lengkap oleh Onigiroku.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Kana Studio — Latihan Hiragana & Katakana Bahasa Jepang',
+    title: 'Kana Studio by Onigiroku — Latihan Hiragana, Katakana & JLPT N5',
     description:
-      'Aplikasi belajar dan latihan huruf Hiragana & Katakana bahasa Jepang lengkap untuk pemula, responsif dan tersimpan di cookie sesi.',
+      'Aplikasi belajar dan latihan huruf Hiragana, Katakana, serta JLPT N5 (Kosakata, Kanji & Bunpou) lengkap oleh Onigiroku.',
   },
 };
 

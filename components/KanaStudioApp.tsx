@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Image from 'next/image';
 import { AnimatePresence, motion } from 'motion/react';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
@@ -664,9 +665,23 @@ function KanaStudioContent() {
 
       {view !== 'quiz' && (
         <footer className="hidden md:block border-t border-[#E7E5E0] bg-[#FAF9F6]">
-          <div className="max-w-6xl mx-auto px-6 py-6 flex items-center justify-between text-xs text-[#71717A]">
-            <span>Kana Studio · Latihan Hiragana, Katakana & JLPT N5 Bahasa Jepang</span>
-            <span>
+          <div className="max-w-6xl mx-auto px-6 py-6 flex items-center justify-between gap-4 text-xs text-[#71717A]">
+            <div className="inline-flex items-center gap-2 min-w-0">
+              <Image
+                src="/assets/aistudio/onigiri_4cf004bb.png"
+                alt="Logo Kana Studio by Onigiroku"
+                width={16}
+                height={16}
+                referrerPolicy="no-referrer"
+                className="w-4 h-4 object-contain shrink-0"
+              />
+              <span className="truncate">
+                <span className="font-semibold text-[#18181B]">Kana Studio</span>{' '}
+                <span className="text-[11px] text-[#71717A]">by Onigiroku</span> · Latihan Hiragana,
+                Katakana &amp; JLPT N5 Bahasa Jepang
+              </span>
+            </div>
+            <span className="shrink-0">
               {isCloudSynced
                 ? 'Tersinkronisasi aman dengan Firebase Cloud Firestore'
                 : 'Mode Tamu · Tersimpan lokal (Masuk Google/Email untuk sinkronisasi cloud)'}
