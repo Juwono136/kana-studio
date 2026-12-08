@@ -386,7 +386,7 @@ export default function HistoryView({
               >
                 {isLoadingMoreCloud && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>
-                  {isLoadingMoreCloud ? 'Memuat dari cloud...' : 'Muat sesi lebih lama'}
+                  {isLoadingMoreCloud ? 'Memuat sesi...' : 'Muat sesi lebih lama'}
                 </span>
               </button>
             )}
@@ -502,7 +502,7 @@ export default function HistoryView({
               <p className="text-xs sm:text-sm text-[#64748B] tabular-nums text-center md:text-left">
                 Halaman <strong className="text-[#18181B]">{safePage}</strong> dari{' '}
                 <strong className="text-[#18181B]">{totalPages}</strong>
-                {isCloudSynced && hasMoreCloud ? ' (masih ada data di cloud)' : ''}
+                {isCloudSynced && hasMoreCloud ? ' (masih ada sesi tersimpan)' : ''}
               </p>
 
               <div className="flex flex-wrap items-center justify-center gap-1.5 w-full md:w-auto">

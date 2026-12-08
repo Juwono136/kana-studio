@@ -15,7 +15,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
-  Cloud,
   Loader2,
   LogOut,
   Mail,
@@ -59,7 +58,7 @@ function mapAuthErrorToIndonesian(err: unknown): string {
     case 'auth/invalid-email':
       return 'Format alamat email tidak valid.';
     case 'auth/operation-not-allowed':
-      return 'Metode login Email/Password belum diaktifkan di Firebase Console proyek ini.';
+      return 'Metode masuk dengan Email dan kata sandi saat ini belum tersedia.';
     case 'auth/too-many-requests':
       return 'Terlalu banyak percobaan. Tunggu beberapa saat sebelum mencoba lagi.';
     default:
@@ -140,7 +139,7 @@ export default function AuthModal({
           handleCloseModal();
         } else {
           setInfoMsg(
-            'Anda berhasil masuk, namun email belum terverifikasi. Cek kotak masuk Anda untuk mengaktifkan sinkronisasi cloud.'
+            'Anda berhasil masuk, namun email belum terverifikasi. Cek kotak masuk Anda untuk mengaktifkan penyimpanan progres akun.'
           );
         }
       } else {
@@ -245,8 +244,8 @@ export default function AuthModal({
                   {user
                     ? confirmSignOut
                       ? 'Konfirmasi Keluar Akun'
-                      : 'Akun & Sinkronisasi Cloud'
-                    : 'Masuk untuk Simpan ke Cloud'}
+                      : 'Informasi Akun'
+                    : 'Masuk ke Akun'}
                 </h2>
                 <p className="text-xs sm:text-sm text-[#64748B]">
                   {user
@@ -289,7 +288,7 @@ export default function AuthModal({
                       </p>
                       <p className="text-[#7F1D1D] leading-relaxed">
                         Anda akan kembali ke Mode Tamu. Riwayat latihan dan progres JLPT N5 Anda tetap
-                        tersimpan aman di cloud dan dapat diakses kembali saat masuk lagi.
+                        tersimpan aman di akun Anda dan dapat diakses kembali saat masuk lagi.
                       </p>
                     </div>
                   </div>
@@ -350,7 +349,7 @@ export default function AuthModal({
 
                   {user.emailVerified ? (
                     <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#ECFDF5]/60 border border-[#A7F3D0] text-xs text-[#065F46] leading-relaxed">
-                      <Cloud className="w-4 h-4 shrink-0 mt-0.5" />
+                      <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
                       <span>
                         Penyimpanan akun aktif. Riwayat sesi dan progres hafalan JLPT N5 Anda
                         tersimpan otomatis lintas perangkat.
@@ -359,8 +358,9 @@ export default function AuthModal({
                   ) : (
                     <div className="space-y-3 p-4 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-xs text-[#92400E] leading-relaxed">
                       <p>
-                        Verifikasi email Anda untuk mengaktifkan sinkronisasi cloud. Selama belum
-                        terverifikasi, latihan Anda tetap tersimpan aman di penyimpanan lokal browser.
+                        Verifikasi email Anda untuk mengaktifkan penyimpanan progres lintas
+                        perangkat. Selama belum terverifikasi, latihan Anda tetap tersimpan aman di
+                        perangkat ini.
                       </p>
                       <div className="flex flex-wrap gap-2">
                         <button
@@ -403,7 +403,7 @@ export default function AuthModal({
                     <ShieldCheck className="w-4 h-4 text-[#D9381E] shrink-0 mt-0.5" />
                     <span>
                       Anda memiliki riwayat latihan lokal. Saat masuk, riwayat tersebut akan
-                      otomatis digabungkan ke akun cloud Anda.
+                      otomatis digabungkan ke akun Anda.
                     </span>
                   </div>
                 )}

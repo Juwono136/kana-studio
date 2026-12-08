@@ -9,11 +9,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Cloud,
   LogIn,
   Play,
   Share2,
   ShieldAlert,
+  ShieldCheck,
   TrendingUp,
 } from 'lucide-react';
 import {
@@ -281,7 +281,7 @@ export default function UserMiniDashboard({
             {user ? (
               user.emailVerified ? (
                 <span className="inline-flex items-center gap-1.5 text-[#059669] min-w-0">
-                  <Cloud className="w-3.5 h-3.5 shrink-0" />
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">Dashboard Akun · Penyimpanan Akun Aktif</span>
                 </span>
               ) : (

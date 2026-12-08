@@ -271,7 +271,7 @@ function KanaStudioContent() {
 
       if (hydrated.migratedCount > 0) {
         setSyncNotice(
-          `${hydrated.migratedCount} riwayat latihan lokal berhasil digabungkan ke akun cloud Anda.`
+          `${hydrated.migratedCount} riwayat latihan lokal berhasil digabungkan ke akun Anda.`
         );
       }
     } catch (error) {
@@ -306,7 +306,7 @@ function KanaStudioContent() {
         setSessionExpiresAt(null);
         setIsCloudSyncing(false);
         setSyncNotice(
-          'Sesi login Anda telah melewati batas 7 hari. Silakan masuk kembali untuk melanjutkan sinkronisasi cloud.'
+          'Sesi login Anda telah melewati batas 7 hari. Silakan masuk kembali untuk melanjutkan penyimpanan akun.'
         );
         void signOut(auth).catch((err) => console.error(err));
         return false;
@@ -411,7 +411,7 @@ function KanaStudioContent() {
         ).catch((err) => {
           if (isQuotaExceededError(err)) {
             setSyncNotice(
-              'Kuota harian cloud tercapai. Hasil sesi ini tetap tersimpan aman di perangkat.'
+              'Batas harian penyimpanan akun tercapai. Hasil sesi ini tetap tersimpan aman di perangkat.'
             );
           } else {
             console.error(err);
@@ -471,7 +471,7 @@ function KanaStudioContent() {
         if (authUser && authUser.emailVerified) {
           void saveN5ProgressBucketToCloud(authUser, bucket, nextList).catch((err) => {
             if (isQuotaExceededError(err)) {
-              setSyncNotice('Kuota harian cloud tercapai. Progres hafalan tetap disimpan lokal.');
+              setSyncNotice('Batas harian penyimpanan akun tercapai. Progres hafalan tetap disimpan di perangkat.');
             } else {
               console.error(err);
             }
@@ -500,7 +500,7 @@ function KanaStudioContent() {
       setHasMoreCloudHistory(result.hasMore);
     } catch (error) {
       if (isQuotaExceededError(error)) {
-        setSyncNotice('Kuota harian cloud tercapai saat memuat riwayat tambahan.');
+        setSyncNotice('Batas harian penyimpanan akun tercapai saat memuat riwayat tambahan.');
       } else {
         console.error(error);
       }
@@ -522,13 +522,24 @@ function KanaStudioContent() {
     if (authUser && authUser.emailVerified) {
       void resetCloudHistoryAndStats(authUser).catch((err) => {
         if (isQuotaExceededError(err)) {
-          setSyncNotice('Kuota harian cloud tercapai saat menghapus riwayat cloud.');
+          setSyncNotice('Batas harian penyimpanan akun tercapai saat menghapus riwayat akun.');
         } else {
           console.error(err);
         }
       });
     }
   }, [authUser]);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      clearAuthSession();
+      await signOut(auth);
+      setSyncNotice(null);
+    } catch (err) {
+      console.error(err);
+      setSyncNotice('Gagal keluar dari akun. Silakan coba lagi.');
+    }
+  }, []);
 
   const hasValidActiveSession = Boolean(
     activeSession && nowMs > 0 && activeSession.endAt > nowMs
@@ -553,10 +564,11 @@ function KanaStudioContent() {
         hasActiveSession={hasValidActiveSession}
         user={authUser}
         onOpenAuth={() => setAuthModalOpen(true)}
+        onLogout={handleLogout}
       />
 
       {isCloudSyncing && (
-        <CloudSyncBanner message="Menyinkronkan progres dan riwayat latihan dengan akun cloud Anda..." />
+        <CloudSyncBanner message="Memuat progres dan riwayat latihan akun Anda..." />
       )}
 
       {!isCloudSyncing && syncNotice && (

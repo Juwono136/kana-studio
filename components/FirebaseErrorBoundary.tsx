@@ -34,18 +34,17 @@ export default class FirebaseErrorBoundary extends React.Component<
       if (parsed?.error) {
         if (parsed.error.toLowerCase().includes('permission')) {
           friendly =
-            'Akses sinkronisasi cloud ditolak. Pastikan akun Anda sudah terverifikasi dan coba masuk ulang.';
+            'Akses data akun ditolak. Pastikan akun Anda sudah terverifikasi dan coba masuk ulang.';
         } else if (isQuota) {
           friendly =
-            'Kuota harian gratis database sedang penuh. Anda tetap dapat berlatih dengan penyimpanan lokal dan mencoba sinkronisasi lagi besok.';
+            'Batas harian penyimpanan akun sedang penuh. Anda tetap dapat berlatih dan menyimpan progres di perangkat ini.';
         } else {
-          friendly = 'Koneksi ke layanan sinkronisasi cloud sedang terganggu.';
+          friendly = 'Koneksi ke layanan akun sedang terganggu.';
         }
       }
     } catch {
       if (isQuota) {
-        friendly =
-          'Kuota harian gratis database sedang penuh. Silakan coba lagi besok.';
+        friendly = 'Batas harian penyimpanan akun sedang penuh. Silakan coba lagi besok.';
       }
     }
 

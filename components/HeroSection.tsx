@@ -63,7 +63,7 @@ export default function HeroSection({
             <p className="text-base sm:text-lg text-[#52525B] leading-relaxed max-w-2xl">
               Belajar dan berlatih huruf dasar, dakuten, yōon, animasi urutan goresan, hingga
               kosakata, 103 kanji, dan bunpou JLPT N5. Langsung mulai sebagai Tamu, atau masuk akun
-              Google/Email untuk menyimpan progres ke cloud.
+              Google/Email untuk menyimpan progres secara aman.
             </p>
           </div>
 
