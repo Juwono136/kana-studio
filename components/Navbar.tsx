@@ -9,7 +9,6 @@ import {
   GraduationCap,
   History,
   Home,
-  Loader2,
   LogIn,
   LogOut,
   Play,
@@ -38,7 +37,6 @@ export default function Navbar({
 }: NavbarProps) {
   const isQuizActive = currentView === 'quiz';
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
 
   const navItems: { id: AppView; label: string; mobileLabel: string; icon: React.ReactNode }[] = [
@@ -85,15 +83,9 @@ export default function Navbar({
     onNavigate('history');
   };
 
-  const handleLogoutClick = async () => {
-    if (loggingOut) return;
-    setLoggingOut(true);
-    try {
-      await onLogout();
-      setProfileMenuOpen(false);
-    } finally {
-      setLoggingOut(false);
-    }
+  const handleLogoutClick = () => {
+    setProfileMenuOpen(false);
+    void onLogout();
   };
 
   return (
@@ -206,15 +198,10 @@ export default function Navbar({
                         <button
                           type="button"
                           role="menuitem"
-                          disabled={loggingOut}
-                          onClick={() => void handleLogoutClick()}
-                          className="w-full min-h-[42px] px-3 py-2 text-xs sm:text-sm font-medium text-[#DC2626] hover:bg-[#FEF2F2] rounded-lg flex items-center gap-2.5 text-left transition-colors cursor-pointer disabled:opacity-50"
+                          onClick={handleLogoutClick}
+                          className="w-full min-h-[42px] px-3 py-2 text-xs sm:text-sm font-medium text-[#DC2626] hover:bg-[#FEF2F2] rounded-lg flex items-center gap-2.5 text-left transition-colors cursor-pointer"
                         >
-                          {loggingOut ? (
-                            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                          ) : (
-                            <LogOut className="w-4 h-4 shrink-0" />
-                          )}
+                          <LogOut className="w-4 h-4 shrink-0" />
                           <span>Logout</span>
                         </button>
                       </motion.div>

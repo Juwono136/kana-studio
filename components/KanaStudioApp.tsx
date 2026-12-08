@@ -56,6 +56,7 @@ import KanaChart from './KanaChart';
 import JlptN5Hub from './JlptN5Hub';
 import HistoryView from './HistoryView';
 import AuthModal from './AuthModal';
+import LogoutConfirmModal from './LogoutConfirmModal';
 import StartQuizConfirmModal from './StartQuizConfirmModal';
 import FirebaseErrorBoundary from './FirebaseErrorBoundary';
 import { CloudSyncBanner } from './LoadingSkeleton';
@@ -186,6 +187,9 @@ function KanaStudioContent() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
   const [supportModalOpen, setSupportModalOpen] = useState(false);
   const [raportShareTimestamp, setRaportShareTimestamp] = useState<number>(0);
   const [sharedRaportToken, setSharedRaportToken] = useState<string | null>(null);
@@ -530,16 +534,27 @@ function KanaStudioContent() {
     }
   }, [authUser]);
 
-  const handleLogout = useCallback(async () => {
+  const handleRequestLogout = useCallback(() => {
+    setLogoutError(null);
+    setLogoutModalOpen(true);
+  }, []);
+
+  const handleConfirmLogout = useCallback(async () => {
+    if (logoutBusy) return;
+    setLogoutBusy(true);
+    setLogoutError(null);
     try {
       clearAuthSession();
       await signOut(auth);
       setSyncNotice(null);
+      setLogoutModalOpen(false);
     } catch (err) {
       console.error(err);
-      setSyncNotice('Gagal keluar dari akun. Silakan coba lagi.');
+      setLogoutError('Gagal keluar dari akun. Periksa koneksi Anda lalu coba lagi.');
+    } finally {
+      setLogoutBusy(false);
     }
-  }, []);
+  }, [logoutBusy]);
 
   const hasValidActiveSession = Boolean(
     activeSession && nowMs > 0 && activeSession.endAt > nowMs
@@ -564,7 +579,7 @@ function KanaStudioContent() {
         hasActiveSession={hasValidActiveSession}
         user={authUser}
         onOpenAuth={() => setAuthModalOpen(true)}
-        onLogout={handleLogout}
+        onLogout={handleRequestLogout}
       />
 
       {isCloudSyncing && (
@@ -749,6 +764,20 @@ function KanaStudioContent() {
           }
         }}
         localStatsCount={history.length}
+      />
+
+      <LogoutConfirmModal
+        isOpen={logoutModalOpen}
+        user={authUser}
+        busy={logoutBusy}
+        errorMsg={logoutError}
+        onCancel={() => {
+          if (!logoutBusy) {
+            setLogoutError(null);
+            setLogoutModalOpen(false);
+          }
+        }}
+        onConfirm={handleConfirmLogout}
       />
 
       <FeedbackDonateModal
