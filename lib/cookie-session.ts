@@ -66,6 +66,7 @@ export interface QuizConfig {
   selectedGrammarIds?: string[];
   exerciseFormats?: ExerciseFormat[];
   difficulty?: QuizDifficulty;
+  masteredOnly?: boolean;
 }
 
 export interface QuizAnswerRecord {
@@ -377,13 +378,18 @@ function serializeConfig(c: QuizConfig): string {
   const mod = c.module ?? 'kana';
   const fmt = serializeFormats(c.exerciseFormats);
   const diffCode = DIFFICULTY_TO_CODE[normalizeDifficulty(c.difficulty)];
-  if (fmt === 'all' && diffCode === 'mx') {
+  const masteredFlag = Boolean(c.masteredOnly && mod.startsWith('n5_'));
+
+  if (fmt === 'all' && diffCode === 'mx' && !masteredFlag) {
     return `${mod}|${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}`;
   }
-  if (diffCode === 'mx') {
+  if (diffCode === 'mx' && !masteredFlag) {
     return `${mod}|${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}|${fmt}`;
   }
-  return `${mod}|${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}|${fmt}|${diffCode}`;
+  if (!masteredFlag) {
+    return `${mod}|${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}|${fmt}|${diffCode}`;
+  }
+  return `${mod}|${c.script}|${c.category}|${c.questionType}|${c.durationMinutes}|${fmt}|${diffCode}|mo`;
 }
 
 function parseConfig(raw: string): QuizConfig | null {
@@ -399,19 +405,22 @@ function parseConfig(raw: string): QuizConfig | null {
       durationMinutes: dur as QuizDurationMinutes,
       exerciseFormats: [...ALL_EXERCISE_FORMATS],
       difficulty: 'mixed',
+      masteredOnly: false,
     };
   }
-  if (parts.length === 5 || parts.length === 6 || parts.length === 7) {
+  if (parts.length >= 5 && parts.length <= 8) {
     const dur = Number.parseInt(parts[4], 10);
     if (![1, 5, 10, 20, 30].includes(dur)) return null;
+    const mod = (parts[0] as QuizModule) || 'kana';
     return {
-      module: (parts[0] as QuizModule) || 'kana',
+      module: mod,
       script: (parts[1] as ScriptMode) || DEFAULT_QUIZ_CONFIG.script,
       category: (parts[2] as CategoryFilter) || DEFAULT_QUIZ_CONFIG.category,
       questionType: (parts[3] as QuestionTypeFilter) || DEFAULT_QUIZ_CONFIG.questionType,
       durationMinutes: dur as QuizDurationMinutes,
       exerciseFormats: parseFormats(parts[5]),
       difficulty: parts[6] ? (CODE_TO_DIFFICULTY[parts[6]] ?? 'mixed') : 'mixed',
+      masteredOnly: parts[7] === 'mo' && mod.startsWith('n5_'),
     };
   }
   return null;

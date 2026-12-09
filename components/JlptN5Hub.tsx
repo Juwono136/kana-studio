@@ -43,6 +43,8 @@ type N5Tab = 'vocab' | 'kanji' | 'bunpou';
 
 interface JlptN5HubProps {
   n5Progress: N5ProgressState;
+  initialTab?: N5Tab;
+  onActiveTabChange?: (tab: N5Tab) => void;
   onToggleMastered: (bucket: N5BucketId, itemId: string) => void;
   onStartN5Quiz: (config: QuizConfig) => void;
   defaultDuration: QuizDurationMinutes;
@@ -68,18 +70,21 @@ function extractWritableChars(text: string): string[] {
 
 export default function JlptN5Hub({
   n5Progress,
+  initialTab = 'vocab',
+  onActiveTabChange,
   onToggleMastered,
   onStartN5Quiz,
   defaultDuration,
 }: JlptN5HubProps) {
   const speechSupported = useSpeechSupported();
   const [data, setData] = useState<LoadedN5Data | null>(null);
-  const [activeTab, setActiveTab] = useState<N5Tab>('vocab');
+  const [activeTab, setActiveTab] = useState<N5Tab>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const [category, setCategory] = useState<string>('all');
   const [page, setPage] = useState(1);
   const [duration, setDuration] = useState<QuizDurationMinutes>(defaultDuration);
   const [difficulty, setDifficulty] = useState<QuizDifficulty>('mixed');
+  const [masteredOnly, setMasteredOnly] = useState(false);
   const [showBunpouTopicPicker, setShowBunpouTopicPicker] = useState(false);
   const [selectedBunpouIds, setSelectedBunpouIds] = useState<string[]>([]);
   const [showFormatPicker, setShowFormatPicker] = useState(false);
@@ -127,6 +132,7 @@ export default function JlptN5Hub({
 
   const handleTabChange = (nextTab: N5Tab) => {
     setActiveTab(nextTab);
+    onActiveTabChange?.(nextTab);
     setCategory('all');
     setSearchQuery('');
     setPage(1);
@@ -196,9 +202,25 @@ export default function JlptN5Hub({
       : activeTab === 'kanji'
         ? data.kanji.length
         : data.grammar.length;
-  const masteredCountInTab = (n5Progress[activeTab] || []).length;
+  const masteredCountInTab =
+    activeTab === 'vocab'
+      ? data.vocab.filter((v) => masteredSet.has(v.id)).length
+      : activeTab === 'kanji'
+        ? data.kanji.filter((k) => masteredSet.has(k.id)).length
+        : data.grammar.filter((g) => masteredSet.has(g.id)).length;
+  const masteredCountInFilter =
+    activeTab === 'vocab'
+      ? data.vocab.filter((v) => (category === 'all' || v.category === category) && masteredSet.has(v.id)).length
+      : activeTab === 'kanji'
+        ? data.kanji.filter((k) => (category === 'all' || k.category === category) && masteredSet.has(k.id)).length
+        : selectedBunpouIds.length > 0
+          ? data.grammar.filter((g) => selectedBunpouIds.includes(g.id) && masteredSet.has(g.id)).length
+          : data.grammar.filter((g) => (category === 'all' || g.category === category) && masteredSet.has(g.id)).length;
   const masteryPercent =
     totalCountInTab > 0 ? Math.round((masteredCountInTab / totalCountInTab) * 100) : 0;
+  const isMasteredQuizEmpty = masteredOnly && masteredCountInFilter === 0;
+  const masteredWord = activeTab === 'bunpou' ? 'Sudah Paham' : 'Sudah Hafal';
+  const masteredAction = activeTab === 'bunpou' ? 'Tandai Paham' : 'Tandai Hafal';
 
   const categoryEntries =
     activeTab === 'vocab'
@@ -223,6 +245,7 @@ export default function JlptN5Hub({
   };
 
   const handleLaunchQuiz = () => {
+    if (isMasteredQuizEmpty) return;
     const moduleMap: Record<N5Tab, QuizConfig['module']> = {
       vocab: 'n5_vocab',
       kanji: 'n5_kanji',
@@ -238,6 +261,7 @@ export default function JlptN5Hub({
       selectedGrammarIds: usingCustomTopics ? selectedBunpouIds : undefined,
       exerciseFormats: selectedFormats,
       difficulty,
+      masteredOnly,
     });
   };
 
@@ -297,9 +321,11 @@ export default function JlptN5Hub({
               </span>
             </div>
             <p className="text-xs text-[#64748B] leading-relaxed">
-              {activeTab === 'bunpou' && selectedBunpouIds.length > 0
-                ? `${selectedBunpouIds.length} topik bunpou dipilih khusus · `
-                : 'Soal diacak otomatis sesuai tab & filter aktif · '}
+              {masteredOnly
+                ? `Mode Fokus ${masteredWord} (${masteredCountInFilter} materi aktif) · `
+                : activeTab === 'bunpou' && selectedBunpouIds.length > 0
+                  ? `${selectedBunpouIds.length} topik bunpou dipilih khusus · `
+                  : 'Soal diacak otomatis sesuai tab & filter aktif · '}
               Level {DIFFICULTY_META[difficulty].shortLabel} ·{' '}
               {selectedFormats.length === ALL_EXERCISE_FORMATS.length
                 ? 'Semua 7 tipe soal aktif'
@@ -371,14 +397,80 @@ export default function JlptN5Hub({
 
             <button
               type="button"
+              disabled={isMasteredQuizEmpty}
               onClick={handleLaunchQuiz}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-white bg-[#D9381E] hover:bg-[#B92B14] active:scale-[0.98] rounded-xl transition-all cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-white bg-[#D9381E] hover:bg-[#B92B14] active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed rounded-xl transition-all cursor-pointer whitespace-nowrap"
             >
               <Play className="w-4 h-4 fill-current shrink-0" />
               <span>Mulai Kuis ({duration} Menit)</span>
             </button>
           </div>
         </div>
+
+        {/* Study Scope Row: All Material vs Mastered Only */}
+        <div className="pt-3 border-t border-[#F0EEE9] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <span className="text-xs font-medium text-[#64748B] shrink-0">
+            Sumber Materi Soal:
+          </span>
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setMasteredOnly(false)}
+              className={`min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                !masteredOnly
+                  ? 'bg-[#18181B] text-white border-[#18181B]'
+                  : 'bg-[#FAF9F6] text-[#52525B] border-[#E7E5E0] hover:border-[#C7C4BC]'
+              }`}
+            >
+              Semua Materi
+            </button>
+            <button
+              type="button"
+              onClick={() => setMasteredOnly(true)}
+              className={`min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer tabular-nums inline-flex items-center justify-center gap-1.5 ${
+                masteredOnly
+                  ? 'bg-[#059669] text-white border-[#059669]'
+                  : 'bg-[#FAF9F6] text-[#52525B] border-[#E7E5E0] hover:border-[#C7C4BC]'
+              }`}
+            >
+              <Check className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Hanya {masteredWord} ({masteredCountInFilter})
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {isMasteredQuizEmpty && (
+          <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <p className="text-xs text-[#92400E] leading-relaxed">
+              {masteredCountInTab === 0
+                ? `Belum ada materi pada tab ini. Klik tombol "${masteredAction}" di kartu materi bawah terlebih dahulu.`
+                : `Ada ${masteredCountInTab} materi ${masteredWord}, namun 0 pada filter kategori/topik yang sedang dipilih.`}
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              {masteredCountInTab > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategory('all');
+                    setSelectedBunpouIds([]);
+                  }}
+                  className="min-h-[34px] px-3 py-1 text-xs font-semibold text-white bg-[#18181B] hover:bg-[#27272A] rounded-lg cursor-pointer whitespace-nowrap"
+                >
+                  Semua Kategori
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMasteredOnly(false)}
+                className="min-h-[34px] px-3 py-1 text-xs font-semibold text-[#92400E] bg-white border border-[#FCD34D] hover:bg-[#FEF3C7] rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                Semua Materi
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Difficulty Selector Row inside Quick Quiz Launcher */}
         <div className="pt-3 border-t border-[#F0EEE9] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">

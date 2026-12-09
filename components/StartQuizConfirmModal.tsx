@@ -5,6 +5,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import { AlertCircle, Clock, Play, Shuffle, X } from 'lucide-react';
 import {
   ALL_EXERCISE_FORMATS,
+  DEFAULT_N5_PROGRESS,
+  N5ProgressState,
   QuizConfig,
   QuizModule,
   normalizeDifficulty,
@@ -14,10 +16,12 @@ import { CATEGORY_LABELS } from '@/lib/kana-data';
 import { N5_VOCAB_CATEGORY_LABELS } from '@/lib/n5-vocab-data';
 import { N5_KANJI_CATEGORY_LABELS } from '@/lib/n5-kanji-data';
 import { N5_GRAMMAR_CATEGORY_LABELS } from '@/lib/n5-grammar-data';
+import { getN5MasteredPoolInfo } from '@/lib/n5-mastered';
 import { DIFFICULTY_META, EXERCISE_FORMAT_META } from '@/lib/quiz-engine';
 
 interface StartQuizConfirmModalProps {
   config: QuizConfig | null;
+  n5Progress?: N5ProgressState;
   hasExistingActiveSession?: boolean;
   onCancel: () => void;
   onConfirm: (config: QuizConfig) => void;
@@ -45,6 +49,7 @@ const KANA_QTYPE_LABELS: Record<string, string> = {
 
 export default function StartQuizConfirmModal({
   config,
+  n5Progress = DEFAULT_N5_PROGRESS,
   hasExistingActiveSession = false,
   onCancel,
   onConfirm,
@@ -101,6 +106,13 @@ export default function StartQuizConfirmModal({
         const formatSummary = allFormats
           ? 'Semua 7 Tipe Interaktif (Acak)'
           : formats.map((f) => EXERCISE_FORMAT_META[f].label).join(', ');
+        const isN5 = mod.startsWith('n5_');
+        const isMasteredOnly = Boolean(config.masteredOnly && isN5);
+        const masteredPoolInfo = isN5 ? getN5MasteredPoolInfo(config, n5Progress) : null;
+        const masteredLabel = mod === 'n5_bunpou' ? 'Sudah Paham' : 'Sudah Hafal';
+        const isMasteredBlocked = Boolean(
+          isMasteredOnly && masteredPoolInfo && masteredPoolInfo.availableInFilterCount === 0
+        );
 
         return (
           <div
@@ -163,6 +175,25 @@ export default function StartQuizConfirmModal({
                   </dd>
                 </div>
 
+                {isN5 && (
+                  <div className="flex items-start justify-between gap-3">
+                    <dt className="text-[#64748B] shrink-0">Sumber Soal</dt>
+                    <dd
+                      className={`font-semibold text-right tabular-nums ${
+                        isMasteredOnly
+                          ? isMasteredBlocked
+                            ? 'text-[#DC2626]'
+                            : 'text-[#059669]'
+                          : 'text-[#18181B]'
+                      }`}
+                    >
+                      {isMasteredOnly
+                        ? `Hanya ${masteredLabel} (${masteredPoolInfo?.availableInFilterCount ?? 0} materi)`
+                        : 'Semua Materi Kurikulum'}
+                    </dd>
+                  </div>
+                )}
+
                 <div className="flex items-start justify-between gap-3">
                   <dt className="text-[#64748B] shrink-0">Cakupan Materi</dt>
                   <dd className="font-semibold text-[#18181B] text-right leading-snug">
@@ -193,7 +224,17 @@ export default function StartQuizConfirmModal({
                 </div>
               </dl>
 
-              {hasExistingActiveSession && (
+              {isMasteredBlocked && (
+                <div className="flex items-start gap-2.5 bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3.5 py-2.5 text-xs text-[#991B1B] leading-relaxed">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626]" />
+                  <span>
+                    Tidak ada materi berstatus {masteredLabel} yang cocok dengan filter sesi ini.
+                    Tandai materi terlebih dahulu di JLPT N5 atau nonaktifkan filter khusus ini.
+                  </span>
+                </div>
+              )}
+
+              {hasExistingActiveSession && !isMasteredBlocked && (
                 <div className="flex items-start gap-2.5 bg-[#FFFBEB] border border-[#FDE68A] rounded-xl px-3.5 py-2.5 text-xs text-[#92400E] leading-relaxed">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#D97706]" />
                   <span>
@@ -220,8 +261,9 @@ export default function StartQuizConfirmModal({
                 </button>
                 <button
                   type="button"
+                  disabled={isMasteredBlocked}
                   onClick={() => onConfirm(config)}
-                  className="order-1 sm:order-2 min-h-[46px] px-5 py-2.5 text-sm font-semibold text-white bg-[#D9381E] hover:bg-[#B92B14] active:scale-[0.98] rounded-xl transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
+                  className="order-1 sm:order-2 min-h-[46px] px-5 py-2.5 text-sm font-semibold text-white bg-[#D9381E] hover:bg-[#B92B14] active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed rounded-xl transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-current" />
                   <span>Ya, Mulai Sekarang</span>

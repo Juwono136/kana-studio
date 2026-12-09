@@ -335,7 +335,8 @@ function buildVocabMatchPairs(
   vocabPool: N5VocabItem[],
   category: string,
   diff: ConcreteDifficulty,
-  turn: number
+  turn: number,
+  masteredOnly = false
 ): QuizQuestion {
   const params = getDifficultyParams(diff);
   const picked =
@@ -359,7 +360,7 @@ function buildVocabMatchPairs(
             });
           },
         })
-      : shuffleArray(vocabPool.length >= 4 ? vocabPool : EXPANDED_VOCAB_ITEMS).slice(0, 4);
+      : shuffleArray(vocabPool.length >= 4 || masteredOnly ? vocabPool : EXPANDED_VOCAB_ITEMS).slice(0, 4);
 
   const pairs: MatchPairItem[] = [];
   const usedLeft = new Set<string>();
@@ -383,7 +384,7 @@ function buildVocabMatchPairs(
     });
   }
 
-  if (pairs.length < 4) {
+  if (!masteredOnly && pairs.length < 4) {
     for (const v of shuffleArray(EXPANDED_VOCAB_ITEMS)) {
       if (pairs.length >= 4) break;
       const leftText =
@@ -413,7 +414,7 @@ function buildVocabMatchPairs(
     questionLabel: withDifficultyLabel('Match the Pairs · Kosakata JLPT N5', diff),
     instruction: 'Pasangkan kosakata bahasa Jepang di kiri dengan arti yang tepat di kanan:',
     prompt: pairs.map((p) => p.left).join(' · '),
-    promptSub: 'Cocokkan 4 pasangan kosakata N5',
+    promptSub: `Cocokkan ${pairs.length} pasangan kosakata N5`,
     options: pairs.map((p) => `${p.left} = ${p.right}`),
     correctAnswer: pairs.map((p) => `${p.left}=${p.right}`).join(', '),
     explanation: `Pasangan tepat: ${pairs.map((p) => `${p.left} = ${p.right}`).join(' · ')}.`,
@@ -925,7 +926,7 @@ function buildVocabCompleteSentence(
   }
 
   return buildVocabMcq(
-    vocabDeck.draw(turn) ?? EXPANDED_VOCAB_ITEMS[0],
+    vocabDeck.draw(turn) ?? vocabPool[0] ?? EXPANDED_VOCAB_ITEMS[0],
     diff,
     rotator,
     vocabPool
@@ -985,7 +986,7 @@ function buildVocabSentenceTranslation(
   }
 
   return buildVocabMcq(
-    vocabDeck.draw(turn) ?? EXPANDED_VOCAB_ITEMS[0],
+    vocabDeck.draw(turn) ?? vocabPool[0] ?? EXPANDED_VOCAB_ITEMS[0],
     diff,
     rotator,
     vocabPool
@@ -1148,7 +1149,8 @@ function buildKanjiMatchPairs(
   category: string,
   diff: ConcreteDifficulty,
   turn: number,
-  rotator: SubVariantRotator
+  rotator: SubVariantRotator,
+  masteredOnly = false
 ): QuizQuestion {
   const picked =
     kanjiDeck.size >= 4
@@ -1156,7 +1158,7 @@ function buildKanjiMatchPairs(
           canAdd: (k, soFar) =>
             !soFar.some((p) => p.char === k.char || p.meaning === k.meaning),
         })
-      : shuffleArray(pool.length >= 4 ? pool : EXPANDED_KANJI_ITEMS).slice(0, 4);
+      : shuffleArray(pool.length >= 4 || masteredOnly ? pool : EXPANDED_KANJI_ITEMS).slice(0, 4);
 
   const pairs: MatchPairItem[] = [];
   const usedLeft = new Set<string>();
@@ -1183,7 +1185,7 @@ function buildKanjiMatchPairs(
     });
   }
 
-  if (pairs.length < 4) {
+  if (!masteredOnly && pairs.length < 4) {
     for (const k of shuffleArray(EXPANDED_KANJI_ITEMS)) {
       if (pairs.length >= 4) break;
       if (pairs.some((p) => p.id === k.id)) continue;
@@ -1211,7 +1213,7 @@ function buildKanjiMatchPairs(
     questionLabel: withDifficultyLabel('Match the Pairs · 103 Kanji N5', diff),
     instruction: 'Cocokkan huruf/kata Kanji di sebelah kiri dengan arti atau bacaannya di sebelah kanan:',
     prompt: pairs.map((p) => p.left).join(' · '),
-    promptSub: 'Cocokkan semua 4 pasangan Kanji',
+    promptSub: `Cocokkan semua ${pairs.length} pasangan Kanji`,
     options: pairs.map((p) => `${p.left} = ${p.right}`),
     correctAnswer: pairs.map((p) => `${p.left}=${p.right}`).join(', '),
     explanation: `Pasangan lengkap: ${pairs.map((p) => `${p.left} (${p.right})`).join(' · ')}.`,
@@ -1637,7 +1639,8 @@ function buildGrammarMatchPairs(
   flatExamples: FlatGrammarExampleEntry[],
   category: string,
   diff: ConcreteDifficulty,
-  turn: number
+  turn: number,
+  masteredOnly = false
 ): QuizQuestion {
   const pairs: MatchPairItem[] = [];
   const usedLeft = new Set<string>();
@@ -1664,7 +1667,7 @@ function buildGrammarMatchPairs(
     });
   }
 
-  if (pairs.length < 4) {
+  if (!masteredOnly && pairs.length < 4) {
     for (const g of shuffleArray(EXPANDED_N5_GRAMMAR_ITEMS)) {
       if (pairs.length >= 4) break;
       const ex = g.examples[0];
@@ -1689,7 +1692,7 @@ function buildGrammarMatchPairs(
     questionLabel: withDifficultyLabel('Match the Pairs · Bunpou JLPT N5', diff),
     instruction: 'Pasangkan kalimat/pola Bunpou di kiri dengan arti yang sesuai di kanan:',
     prompt: pairs.map((p) => p.left).join(' · '),
-    promptSub: 'Cocokkan 4 pasangan tata bahasa',
+    promptSub: `Cocokkan ${pairs.length} pasangan tata bahasa`,
     options: pairs.map((p) => `${p.left} = ${p.right}`),
     correctAnswer: pairs.map((p) => `${p.left}=${p.right}`).join(', '),
     explanation: `Pasangan lengkap: ${pairs.map((p) => `${p.left} (${p.right})`).join(' · ')}.`,
@@ -1910,6 +1913,8 @@ function extractSeedIds<T>(
 
 export class N5DeckGenerator {
   private config: QuizConfig;
+  private masteredOnly = false;
+  private masteredIdSet = new Set<string>();
   private vocabPool: N5VocabItem[] = [];
   private vocabExamplePool: N5VocabItem[] = [];
   private kanjiPool: N5KanjiItem[] = [];
@@ -1931,6 +1936,14 @@ export class N5DeckGenerator {
 
   constructor(config: QuizConfig, seed?: DeckInitSeed) {
     this.config = config;
+    const mod = config.module ?? 'n5_vocab';
+    this.masteredOnly = Boolean(config.masteredOnly && mod.startsWith('n5_'));
+    this.masteredIdSet = new Set(
+      (seed?.masteredIds ?? [])
+        .map((id) => String(id).trim().slice(0, 64))
+        .filter((id) => id.length > 0 && /^[a-zA-Z0-9_-]+$/.test(id))
+    );
+
     const excludedPrompts = new Set<string>([
       ...(seed?.priorPrompts ?? []).map((p) => p.toLowerCase()),
       ...(seed?.answeredRecords ?? []).map((r) => r.prompt.toLowerCase()),
@@ -2005,20 +2018,84 @@ export class N5DeckGenerator {
     const initialPrompts = (seed?.answeredRecords ?? []).map((r) => r.prompt);
     this.turn = initialPrompts.length;
 
-    const mod = this.config.module ?? 'n5_vocab';
     const effectivePoolSize =
       mod === 'n5_bunpou'
         ? this.flatGrammarQuizzes.length + this.flatGrammarExamples.length
         : mod === 'n5_kanji'
           ? this.kanjiPool.length * 3
           : this.vocabPool.length;
-    const guardWindow = Math.min(64, Math.max(14, Math.floor(effectivePoolSize * 0.65)));
+    const guardWindow =
+      this.masteredOnly && effectivePoolSize < 14
+        ? Math.max(1, Math.floor(effectivePoolSize * 0.65))
+        : Math.min(64, Math.max(14, Math.floor(effectivePoolSize * 0.65)));
     this.promptGuard = new PromptGuard(initialPrompts, guardWindow);
+  }
+
+  public get hasQuestions(): boolean {
+    const mod = this.config.module ?? 'n5_vocab';
+    if (mod === 'n5_kanji') return this.kanjiPool.length > 0;
+    if (mod === 'n5_bunpou') {
+      return this.flatGrammarQuizzes.length > 0 || this.flatGrammarExamples.length > 0;
+    }
+    return this.vocabPool.length > 0;
+  }
+
+  public get activePoolCount(): number {
+    const mod = this.config.module ?? 'n5_vocab';
+    if (mod === 'n5_kanji') return this.kanjiPool.length;
+    if (mod === 'n5_bunpou') return this.grammarPool.length;
+    return this.vocabPool.length;
   }
 
   private buildPools(excludedPrompts: Set<string> = new Set()) {
     const cat = this.config.category;
     const diff = normalizeDifficulty(this.config.difficulty);
+
+    if (this.masteredOnly) {
+      // STRICT MASTERED-ONLY POOLS: Never inject unmastered dynamic items or EXPANDED_* fallbacks.
+      const masteredVocabAll = EXPANDED_VOCAB_ITEMS.filter((v) => this.masteredIdSet.has(v.id));
+      const vocabFiltered =
+        cat === 'all' ? masteredVocabAll : masteredVocabAll.filter((v) => v.category === cat);
+      this.vocabPool = vocabFiltered;
+      this.vocabExamplePool = vocabFiltered.filter(
+        (v) => v.example && tokenizeJapaneseSentence(v.example.jp).length >= 2
+      );
+
+      const masteredKanjiAll = EXPANDED_KANJI_ITEMS.filter((k) => this.masteredIdSet.has(k.id));
+      this.kanjiPool =
+        cat === 'all' ? masteredKanjiAll : masteredKanjiAll.filter((k) => k.category === cat);
+
+      const masteredGrammarAll = EXPANDED_N5_GRAMMAR_ITEMS.filter((g) =>
+        this.masteredIdSet.has(g.id)
+      );
+      const customIds = this.config.selectedGrammarIds;
+      let grammarFiltered: N5GrammarItem[];
+      if (Array.isArray(customIds) && customIds.length > 0) {
+        const idSet = new Set(customIds);
+        grammarFiltered = masteredGrammarAll.filter((g) => idSet.has(g.id));
+      } else {
+        grammarFiltered =
+          cat === 'all'
+            ? masteredGrammarAll
+            : masteredGrammarAll.filter((g) => g.category === cat);
+      }
+      this.grammarPool = grammarFiltered;
+      this.flatGrammarQuizzes = grammarFiltered.flatMap((topic) =>
+        topic.quizItems.map((quiz, idx) => ({
+          entryId: `${topic.id}-q-${idx}`,
+          topic,
+          quiz,
+        }))
+      );
+      this.flatGrammarExamples = grammarFiltered.flatMap((topic) =>
+        topic.examples.map((example, idx) => ({
+          entryId: `${topic.id}-e-${idx}`,
+          topic,
+          example,
+        }))
+      );
+      return;
+    }
 
     // 1. Vocab Pool: preserve FULL category pool whenever a specific category is chosen,
     // and dynamically generate abundant clock times, Yen currency & multi-digit numbers for waktu_angka.
@@ -2115,9 +2192,41 @@ export class N5DeckGenerator {
   }
 
   public nextQuestion(): QuizQuestion {
+    if (!this.hasQuestions) {
+      throw new Error('MASTERED_POOL_EMPTY');
+    }
+
     const mod = this.config.module ?? 'n5_vocab';
-    const enabledFormats = normalizeExerciseFormats(this.config.exerciseFormats);
+    let enabledFormats = normalizeExerciseFormats(this.config.exerciseFormats);
     const configuredDiff = normalizeDifficulty(this.config.difficulty);
+
+    if (this.masteredOnly) {
+      if (mod === 'n5_vocab') {
+        if (this.vocabPool.length < 2) {
+          enabledFormats = enabledFormats.filter((f) => f !== 'match_pairs');
+        }
+        if (this.vocabExamplePool.length === 0) {
+          const nonSentenceFormats = enabledFormats.filter(
+            (f) => f !== 'complete_sentence' && f !== 'sentence_translation'
+          );
+          if (nonSentenceFormats.length > 0) {
+            enabledFormats = nonSentenceFormats;
+          }
+        }
+      } else if (mod === 'n5_kanji') {
+        if (this.kanjiPool.length < 2) {
+          enabledFormats = enabledFormats.filter((f) => f !== 'match_pairs');
+        }
+      } else if (mod === 'n5_bunpou') {
+        if (this.flatGrammarExamples.length < 2) {
+          enabledFormats = enabledFormats.filter((f) => f !== 'match_pairs');
+        }
+      }
+
+      if (enabledFormats.length === 0) {
+        enabledFormats = ['multiple_choice'];
+      }
+    }
 
     const formatWeights: Partial<Record<ExerciseFormat, number>> = {};
     if (
@@ -2143,17 +2252,20 @@ export class N5DeckGenerator {
       );
 
       if (mod === 'n5_kanji') {
-        if (chosenFormat === 'match_pairs') {
+        if (chosenFormat === 'match_pairs' && this.kanjiPool.length >= 2) {
           q = buildKanjiMatchPairs(
             this.kanjiDeck,
             this.kanjiPool,
             this.config.category,
             diff,
             this.turn,
-            this.subRotator
+            this.subRotator,
+            this.masteredOnly
           );
         } else {
-          const item = this.kanjiDeck.draw(this.turn) ?? EXPANDED_KANJI_ITEMS[0];
+          const item =
+            this.kanjiDeck.draw(this.turn) ??
+            (this.masteredOnly ? this.kanjiPool[0] : EXPANDED_KANJI_ITEMS[0]);
           switch (chosenFormat) {
             case 'word_selection':
               q = buildKanjiWordSelection(item, this.kanjiPool, diff, this.subRotator);
@@ -2175,20 +2287,19 @@ export class N5DeckGenerator {
           }
         }
       } else if (mod === 'n5_bunpou') {
-        if (chosenFormat === 'match_pairs') {
+        if (chosenFormat === 'match_pairs' && this.flatGrammarExamples.length >= 2) {
           q = buildGrammarMatchPairs(
             this.grammarExampleDeck,
             this.flatGrammarExamples,
             this.config.category,
             diff,
-            this.turn
+            this.turn,
+            this.masteredOnly
           );
         } else if (chosenFormat === 'fill_blank') {
           const entry = this.grammarQuizDeck.draw(this.turn) ?? this.flatGrammarQuizzes[0];
           q = buildGrammarFillBlank(entry, diff);
         } else if (chosenFormat === 'multiple_choice') {
-          // Rotate between Style A (quiz blank items) and Style B (example sentence comprehension)
-          // so even single-topic MCQ-only sessions yield ~50 unique questions!
           const useExampleMcq =
             this.grammarQuizDeck.freshAvailability() === 0 &&
             this.grammarExampleDeck.freshAvailability() > 0
@@ -2226,13 +2337,14 @@ export class N5DeckGenerator {
           }
         }
       } else {
-        if (chosenFormat === 'match_pairs') {
+        if (chosenFormat === 'match_pairs' && this.vocabPool.length >= 2) {
           q = buildVocabMatchPairs(
             this.vocabDeck,
             this.vocabPool,
             this.config.category,
             diff,
-            this.turn
+            this.turn,
+            this.masteredOnly
           );
         } else if (chosenFormat === 'complete_sentence') {
           q = buildVocabCompleteSentence(
@@ -2253,7 +2365,9 @@ export class N5DeckGenerator {
             this.subRotator
           );
         } else {
-          const item = this.vocabDeck.draw(this.turn) ?? EXPANDED_VOCAB_ITEMS[0];
+          const item =
+            this.vocabDeck.draw(this.turn) ??
+            (this.masteredOnly ? this.vocabPool[0] : EXPANDED_VOCAB_ITEMS[0]);
           switch (chosenFormat) {
             case 'word_selection':
               q = buildVocabWordSelection(item, this.vocabPool, diff);

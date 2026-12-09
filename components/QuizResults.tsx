@@ -81,6 +81,11 @@ export default function QuizResults({
             <p className="text-xs sm:text-sm font-medium text-[#D9381E]">
               Hasil Sesi Latihan · {summary.config.durationMinutes} Menit · Level{' '}
               {DIFFICULTY_META[normalizeDifficulty(summary.config.difficulty)].shortLabel}
+              {summary.config.masteredOnly &&
+              summary.config.module &&
+              summary.config.module.startsWith('n5_')
+                ? ` · ${summary.config.module === 'n5_bunpou' ? 'Khusus Sudah Paham' : 'Khusus Sudah Hafal'}`
+                : ''}
             </p>
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#18181B]">
               Skor Akhir: <span className="tabular-nums">{summary.score}%</span>

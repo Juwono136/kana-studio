@@ -464,6 +464,18 @@ export default function HistoryView({
                     <span>{getModuleLabel(item.config)}</span>
                     <span aria-hidden="true">·</span>
                     <span>{getCategoryLabel(item.config.category)}</span>
+                    {item.config.masteredOnly &&
+                      item.config.module &&
+                      item.config.module.startsWith('n5_') && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-[#059669] font-semibold">
+                            {item.config.module === 'n5_bunpou'
+                              ? 'Khusus Sudah Paham'
+                              : 'Khusus Sudah Hafal'}
+                          </span>
+                        </>
+                      )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm">

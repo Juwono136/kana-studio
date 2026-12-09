@@ -103,13 +103,19 @@ function toSessionPayload(uid: string, summary: QuizSessionSummary) {
   const wrongC = totalQ - correctC;
   const started = Math.max(1, Math.round(summary.startedAt));
   const finished = Math.max(started, Math.round(summary.finishedAt));
+  const mod = sanitizeModule(summary.config.module);
+  const rawCategory = String(summary.config.category || 'all').replace(/^mastered:/, '') || 'all';
+  const encodedCategory =
+    summary.config.masteredOnly && mod.startsWith('n5_')
+      ? `mastered:${rawCategory}`.slice(0, 40)
+      : rawCategory.slice(0, 40);
 
   return {
     uid,
     sessionId,
-    module: sanitizeModule(summary.config.module),
+    module: mod,
     script: sanitizeScript(summary.config.script),
-    category: String(summary.config.category || 'all').slice(0, 40),
+    category: encodedCategory,
     questionType: sanitizeQuestionType(summary.config.questionType),
     durationMinutes: sanitizeDuration(summary.config.durationMinutes),
     startedAt: started,
@@ -128,14 +134,20 @@ export const CLOUD_HISTORY_PAGE_SIZE = 20;
 
 function mapSessionSnapshot(d: QueryDocumentSnapshot<DocumentData>): QuizSessionSummary {
   const data = d.data();
+  const mod = sanitizeModule(data.module);
+  const rawCat = String(data.category || 'all');
+  const isMasteredOnly = rawCat.startsWith('mastered:') && mod.startsWith('n5_');
+  const cleanCategory = (isMasteredOnly ? rawCat.slice('mastered:'.length) || 'all' : rawCat) as CategoryFilter;
+
   return {
     id: String(data.sessionId || d.id),
     config: {
-      module: sanitizeModule(data.module),
+      module: mod,
       script: sanitizeScript(data.script),
-      category: (data.category as CategoryFilter) || 'all',
+      category: cleanCategory,
       questionType: sanitizeQuestionType(data.questionType),
       durationMinutes: sanitizeDuration(data.durationMinutes),
+      masteredOnly: isMasteredOnly,
     },
     startedAt: Number(data.startedAt) || 0,
     finishedAt: Number(data.finishedAt) || 0,

@@ -17,7 +17,9 @@ import {
   ALL_EXERCISE_FORMATS,
   ActiveQuizSession,
   CategoryFilter,
+  DEFAULT_N5_PROGRESS,
   ExerciseFormat,
+  N5ProgressState,
   QUIZ_DIFFICULTY_OPTIONS,
   QuestionTypeFilter,
   QuizConfig,
@@ -37,16 +39,19 @@ import {
   N5GrammarCategory,
 } from '@/lib/n5-grammar-data';
 import { N5_CURRICULUM_COUNTS } from '@/lib/n5-counts';
+import { getN5MasteredPoolInfo } from '@/lib/n5-mastered';
 import { DIFFICULTY_META, EXERCISE_FORMAT_META } from '@/lib/quiz-engine';
 
 interface QuizSetupProps {
   config: QuizConfig;
   activeSession: ActiveQuizSession | null;
   nowMs: number;
+  n5Progress?: N5ProgressState;
   onChangeConfig: (next: QuizConfig) => void;
   onStartNewSession: () => void;
   onResumeSession: () => void;
   onDiscardActiveSession: () => void;
+  onOpenN5Hub?: (tab: 'vocab' | 'kanji' | 'bunpou') => void;
 }
 
 const MODULE_OPTIONS: {
@@ -143,16 +148,26 @@ export default function QuizSetup({
   config,
   activeSession,
   nowMs,
+  n5Progress = DEFAULT_N5_PROGRESS,
   onChangeConfig,
   onStartNewSession,
   onResumeSession,
   onDiscardActiveSession,
+  onOpenN5Hub,
 }: QuizSetupProps) {
   const activeModule: QuizModule = config.module ?? 'kana';
   const [bunpouFilterCat, setBunpouFilterCat] = useState<N5GrammarCategory | 'all'>('all');
   const [bunpouScopeOverride, setBunpouScopeOverride] = useState<'all' | 'custom' | null>(null);
 
   const selectedDifficulty: QuizDifficulty = normalizeDifficulty(config.difficulty);
+  const isN5Module = activeModule !== 'kana';
+  const isMasteredOnly = Boolean(config.masteredOnly && isN5Module);
+
+  const masteredPoolInfo = useMemo(
+    () => getN5MasteredPoolInfo(config, n5Progress),
+    [config, n5Progress]
+  );
+  const masteredBunpouSet = useMemo(() => new Set(n5Progress.bunpou || []), [n5Progress.bunpou]);
 
   const selectedFormats = useMemo(
     () => normalizeExerciseFormats(config.exerciseFormats),
@@ -195,6 +210,7 @@ export default function QuizSetup({
         selectedGrammarIds: config.selectedGrammarIds,
         exerciseFormats: selectedFormats,
         difficulty: selectedDifficulty,
+        masteredOnly: false,
       });
       return;
     }
@@ -214,6 +230,7 @@ export default function QuizSetup({
       selectedGrammarIds: config.selectedGrammarIds,
       exerciseFormats: selectedFormats,
       difficulty: selectedDifficulty,
+      masteredOnly: config.masteredOnly,
     });
   };
 
@@ -319,6 +336,19 @@ export default function QuizSetup({
 
   const isBunpouCustomMissingTopics =
     activeModule === 'n5_bunpou' && bunpouScope === 'custom' && selectedGrammarIds.length === 0;
+  const isMasteredPoolEmpty =
+    isMasteredOnly && masteredPoolInfo.availableInFilterCount === 0;
+  const isStartBlocked = isBunpouCustomMissingTopics || isMasteredPoolEmpty;
+
+  const getMasteredActionLabel = () => {
+    if (activeModule === 'n5_bunpou') return 'Tandai Paham';
+    return 'Tandai Hafal';
+  };
+
+  const getMasteredStateWord = () => {
+    if (activeModule === 'n5_bunpou') return 'Sudah Paham';
+    return 'Sudah Hafal';
+  };
 
   const getSummaryCategoryText = () => {
     if (activeModule === 'kana') {
@@ -345,9 +375,10 @@ export default function QuizSetup({
     );
   };
 
-  const difficultyStepNumber = activeModule === 'kana' ? 5 : 3;
-  const formatStepNumber = activeModule === 'kana' ? 6 : 4;
-  const durationStepNumber = activeModule === 'kana' ? 7 : 5;
+  const categoryStepNumber = isN5Module ? 3 : 3;
+  const difficultyStepNumber = activeModule === 'kana' ? 5 : 4;
+  const formatStepNumber = activeModule === 'kana' ? 6 : 5;
+  const durationStepNumber = activeModule === 'kana' ? 7 : 6;
 
   return (
     <motion.div
@@ -570,14 +601,145 @@ export default function QuizSetup({
             </>
           )}
 
+          {/* N5 Study Source Selector: All Curriculum vs Mastered Only */}
+          {isN5Module && (
+            <section className="bg-white border border-[#E7E5E0] rounded-2xl p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-base sm:text-lg font-semibold text-[#18181B]">
+                    2. Sumber Materi Soal
+                  </h2>
+                  <p className="text-xs text-[#64748B] mt-0.5">
+                    Pilih antara seluruh materi kurikulum atau khusus yang sudah Anda tandai{' '}
+                    {getMasteredActionLabel().toLowerCase()}.
+                  </p>
+                </div>
+                <span className="text-xs font-semibold text-[#059669] tabular-nums">
+                  {masteredPoolInfo.totalMarkedInModule} /{' '}
+                  {masteredPoolInfo.totalCurriculumInModule} {getMasteredStateWord()}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => onChangeConfig({ ...config, masteredOnly: false })}
+                  className={`min-h-[72px] p-4 rounded-xl border text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9381E] ${
+                    !isMasteredOnly
+                      ? 'bg-[#18181B] text-white border-[#18181B]'
+                      : 'bg-[#FAF9F6] text-[#18181B] border-[#E7E5E0] hover:border-[#C7C4BC]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-sm">Semua Materi Kurikulum</span>
+                    {!isMasteredOnly && (
+                      <span className="w-5 h-5 rounded-md bg-[#D9381E] text-white flex items-center justify-center shrink-0">
+                        <Check className="w-3.5 h-3.5" />
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    className={`text-xs mt-1 leading-relaxed ${
+                      !isMasteredOnly ? 'text-[#D4D4D8]' : 'text-[#64748B]'
+                    }`}
+                  >
+                    Soal diambil acak dari seluruh {masteredPoolInfo.totalCurriculumInModule} materi{' '}
+                    {MODULE_NAME_MAP[activeModule]}.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onChangeConfig({ ...config, masteredOnly: true })}
+                  className={`min-h-[72px] p-4 rounded-xl border text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9381E] ${
+                    isMasteredOnly
+                      ? 'bg-[#18181B] text-white border-[#18181B]'
+                      : 'bg-[#FAF9F6] text-[#18181B] border-[#E7E5E0] hover:border-[#C7C4BC]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-sm">
+                      Hanya {getMasteredStateWord()} ({masteredPoolInfo.totalMarkedInModule})
+                    </span>
+                    {isMasteredOnly && (
+                      <span className="w-5 h-5 rounded-md bg-[#059669] text-white flex items-center justify-center shrink-0">
+                        <Check className="w-3.5 h-3.5" />
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    className={`text-xs mt-1 leading-relaxed ${
+                      isMasteredOnly ? 'text-[#D4D4D8]' : 'text-[#64748B]'
+                    }`}
+                  >
+                    Latihan cepat &amp; fokus hanya dari materi yang sudah Anda tandai.
+                  </p>
+                </button>
+              </div>
+
+              {isMasteredOnly && masteredPoolInfo.availableInFilterCount === 0 && (
+                <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-xl p-4 space-y-3">
+                  <div className="space-y-1">
+                    <p className="text-xs sm:text-sm font-semibold text-[#92400E]">
+                      {masteredPoolInfo.totalMarkedInModule === 0
+                        ? `Belum ada materi ${MODULE_NAME_MAP[activeModule]} yang ditandai ${getMasteredStateWord()}`
+                        : `Ada ${masteredPoolInfo.totalMarkedInModule} materi ${getMasteredStateWord()}, tetapi 0 pada filter kategori/topik ini`}
+                    </p>
+                    <p className="text-xs text-[#92400E]/90 leading-relaxed">
+                      {masteredPoolInfo.totalMarkedInModule === 0
+                        ? `Buka halaman JLPT N5 dan klik tombol "${getMasteredActionLabel()}" pada materi yang sudah Anda kuasai.`
+                        : 'Ubah cakupan ke semua kategori agar seluruh materi yang sudah Anda tandai dapat diujikan.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {masteredPoolInfo.totalMarkedInModule > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBunpouScopeOverride('all');
+                          onChangeConfig({
+                            ...config,
+                            category: 'all',
+                            selectedGrammarIds: [],
+                          });
+                        }}
+                        className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-[#18181B] hover:bg-[#27272A] rounded-lg transition-colors cursor-pointer"
+                      >
+                        Gunakan Semua Kategori
+                      </button>
+                    )}
+                    {onOpenN5Hub && masteredPoolInfo.bucket && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenN5Hub(masteredPoolInfo.bucket!)}
+                        className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-[#92400E] bg-white hover:bg-[#FEF3C7] border border-[#FCD34D] rounded-lg transition-colors cursor-pointer"
+                      >
+                        Buka Materi JLPT N5
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onChangeConfig({ ...config, masteredOnly: false })}
+                      className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-[#78350F] hover:underline cursor-pointer"
+                    >
+                      Pakai Semua Kurikulum
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
           {activeModule === 'n5_vocab' && (
             <section className="bg-white border border-[#E7E5E0] rounded-2xl p-5 sm:p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-display text-base sm:text-lg font-semibold text-[#18181B]">
-                  2. Kategori Kosakata JLPT N5
+                  {categoryStepNumber}. Kategori Kosakata JLPT N5
                 </h2>
                 <span className="text-xs text-[#64748B] tabular-nums">
-                  {N5_CURRICULUM_COUNTS.vocab} kosakata lengkap
+                  {isMasteredOnly
+                    ? `${masteredPoolInfo.availableInFilterCount} kosakata hafal aktif`
+                    : `${N5_CURRICULUM_COUNTS.vocab} kosakata lengkap`}
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -611,9 +773,13 @@ export default function QuizSetup({
             <section className="bg-white border border-[#E7E5E0] rounded-2xl p-5 sm:p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-display text-base sm:text-lg font-semibold text-[#18181B]">
-                  2. Kategori {N5_CURRICULUM_COUNTS.kanji} Kanji JLPT N5
+                  {categoryStepNumber}. Kategori {N5_CURRICULUM_COUNTS.kanji} Kanji JLPT N5
                 </h2>
-                <span className="text-xs text-[#64748B]">Arti kanji & bacaan kata majemuk</span>
+                <span className="text-xs text-[#64748B] tabular-nums">
+                  {isMasteredOnly
+                    ? `${masteredPoolInfo.availableInFilterCount} kanji hafal aktif`
+                    : 'Arti kanji & bacaan kata majemuk'}
+                </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {Object.entries(N5_KANJI_CATEGORY_LABELS).map(([catKey, label]) => {
@@ -646,7 +812,7 @@ export default function QuizSetup({
             <section className="bg-white border border-[#E7E5E0] rounded-2xl p-5 sm:p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-display text-base sm:text-lg font-semibold text-[#18181B]">
-                  2. Pilih Topik Bunpou (Tata Bahasa N5)
+                  {categoryStepNumber}. Pilih Topik Bunpou (Tata Bahasa N5)
                 </h2>
                 <span className="text-xs text-[#64748B] tabular-nums">
                   {bunpouScope === 'all'
@@ -772,6 +938,7 @@ export default function QuizSetup({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[340px] overflow-y-auto pr-1">
                     {visibleGrammarTopics.map((topic) => {
                       const checked = selectedGrammarIds.includes(topic.id);
+                      const topicMastered = masteredBunpouSet.has(topic.id);
                       return (
                         <button
                           key={topic.id}
@@ -789,6 +956,7 @@ export default function QuizSetup({
                             </p>
                             <p className="text-xs font-medium text-[#52525B] leading-snug">
                               {topic.title}
+                              {topicMastered ? ' · Sudah Paham' : ''}
                             </p>
                           </div>
                           <span
@@ -1031,6 +1199,25 @@ export default function QuizSetup({
               </>
             )}
 
+            {isN5Module && (
+              <div className="flex items-start justify-between gap-4">
+                <dt className="text-[#64748B] shrink-0">Sumber Soal</dt>
+                <dd
+                  className={`font-semibold text-right tabular-nums ${
+                    isMasteredOnly
+                      ? masteredPoolInfo.availableInFilterCount > 0
+                        ? 'text-[#059669]'
+                        : 'text-[#DC2626]'
+                      : 'text-[#18181B]'
+                  }`}
+                >
+                  {isMasteredOnly
+                    ? `Hanya ${getMasteredStateWord()} (${masteredPoolInfo.availableInFilterCount})`
+                    : 'Semua Kurikulum'}
+                </dd>
+              </div>
+            )}
+
             <div className="flex items-center justify-between gap-4">
               <dt className="text-[#64748B]">
                 {activeModule === 'n5_bunpou' && bunpouScope === 'custom'
@@ -1073,7 +1260,7 @@ export default function QuizSetup({
           <div className="pt-2 space-y-3">
             <button
               type="button"
-              disabled={isBunpouCustomMissingTopics}
+              disabled={isStartBlocked}
               onClick={onStartNewSession}
               className="w-full min-h-[52px] px-6 py-3.5 bg-[#D9381E] hover:bg-[#B92B14] active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold text-sm sm:text-base rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9381E] focus-visible:ring-offset-2"
             >
@@ -1081,8 +1268,9 @@ export default function QuizSetup({
               <span>Mulai Latihan ({config.durationMinutes} Menit)</span>
             </button>
             <p className="text-xs text-center text-[#71717A] leading-relaxed">
-              Pertanyaan berganti tanpa batas hingga waktu habis. Skor dan kunci jawaban tampil
-              otomatis di akhir sesi.
+              {isMasteredPoolEmpty
+                ? `Tandai minimal 1 materi sebagai ${getMasteredStateWord()} atau ubah sumber soal ke Semua Kurikulum.`
+                : 'Pertanyaan berganti tanpa batas hingga waktu habis. Skor dan kunci jawaban tampil otomatis di akhir sesi.'}
             </p>
           </div>
         </aside>

@@ -3,7 +3,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertTriangle,
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   Clock,
   Flag,
@@ -12,7 +14,13 @@ import {
   Volume2,
   XCircle,
 } from 'lucide-react';
-import { ActiveQuizSession, QuizAnswerRecord } from '@/lib/cookie-session';
+import {
+  ActiveQuizSession,
+  DEFAULT_N5_PROGRESS,
+  N5ProgressState,
+  QuizAnswerRecord,
+} from '@/lib/cookie-session';
+import { getMasteredIdsForModule, getN5BucketForModule } from '@/lib/n5-mastered';
 import {
   BankToken,
   MatchPairItem,
@@ -29,9 +37,12 @@ interface DeckLike {
 
 interface QuizActiveProps {
   session: ActiveQuizSession;
+  n5Progress?: N5ProgressState;
   priorPrompts?: string[];
   onUpdateSession: (updated: ActiveQuizSession) => void;
   onCompleteSession: (finalSession: ActiveQuizSession) => void;
+  onExitInvalidSession?: () => void;
+  onGoToN5Hub?: (tab: 'vocab' | 'kanji' | 'bunpou') => void;
 }
 
 interface QuestionStageProps {
@@ -729,15 +740,19 @@ function QuestionStage({
 
 export default function QuizActive({
   session,
+  n5Progress = DEFAULT_N5_PROGRESS,
   priorPrompts,
   onUpdateSession,
   onCompleteSession,
+  onExitInvalidSession,
+  onGoToN5Hub,
 }: QuizActiveProps) {
   const speechSupported = useSpeechSupported();
   const isN5Module = Boolean(session.config.module && session.config.module.startsWith('n5_'));
 
   const latestSessionRef = useRef(session);
   const priorPromptsRef = useRef(priorPrompts ?? []);
+  const n5ProgressRef = useRef(n5Progress);
 
   useEffect(() => {
     latestSessionRef.current = session;
@@ -746,6 +761,12 @@ export default function QuizActive({
   useEffect(() => {
     priorPromptsRef.current = priorPrompts ?? [];
   }, [priorPrompts]);
+
+  useEffect(() => {
+    n5ProgressRef.current = n5Progress;
+  }, [n5Progress]);
+
+  const [emptyMasteredPoolError, setEmptyMasteredPoolError] = useState(false);
 
   const [deckState, setDeckState] = useState<{
     deck: DeckLike;
@@ -765,18 +786,31 @@ export default function QuizActive({
   useEffect(() => {
     if (!isN5Module) return;
     let active = true;
-    import('@/lib/n5-quiz-engine').then(({ N5DeckGenerator }) => {
-      if (!active) return;
-      const currentSession = latestSessionRef.current;
-      const n5Deck = new N5DeckGenerator(currentSession.config, {
-        answeredRecords: currentSession.answers,
-        priorPrompts: priorPromptsRef.current,
+    import('@/lib/n5-quiz-engine')
+      .then(({ N5DeckGenerator }) => {
+        if (!active) return;
+        const currentSession = latestSessionRef.current;
+        const masteredIds = getMasteredIdsForModule(
+          currentSession.config.module,
+          n5ProgressRef.current
+        );
+        const n5Deck = new N5DeckGenerator(currentSession.config, {
+          answeredRecords: currentSession.answers,
+          priorPrompts: priorPromptsRef.current,
+          masteredIds,
+        });
+        if (!n5Deck.hasQuestions) {
+          setEmptyMasteredPoolError(true);
+          return;
+        }
+        setDeckState({
+          deck: n5Deck,
+          question: n5Deck.nextQuestion(),
+        });
+      })
+      .catch(() => {
+        if (active) setEmptyMasteredPoolError(true);
       });
-      setDeckState({
-        deck: n5Deck,
-        question: n5Deck.nextQuestion(),
-      });
-    });
     return () => {
       active = false;
     };
@@ -806,6 +840,7 @@ export default function QuizActive({
   }, [isFinalizing, onCompleteSession]);
 
   useEffect(() => {
+    if (emptyMasteredPoolError) return;
     const tick = () => {
       if (completedRef.current) return;
       const left = Math.max(0, latestSessionRef.current.endAt - Date.now());
@@ -821,7 +856,7 @@ export default function QuizActive({
       window.clearTimeout(initTimer);
       window.clearInterval(interval);
     };
-  }, [beginFinalize]);
+  }, [beginFinalize, emptyMasteredPoolError]);
 
   const handleRecordAnswer = useCallback(
     (answerRecord: QuizAnswerRecord) => {
@@ -861,6 +896,59 @@ export default function QuizActive({
     }
     return { correctCount: correct, wrongCount: wrong };
   }, [session.answers]);
+
+  if (emptyMasteredPoolError) {
+    const bucket = getN5BucketForModule(session.config.module) ?? 'vocab';
+    const isBunpou = session.config.module === 'n5_bunpou';
+    const statusLabel = isBunpou ? 'Sudah Paham' : 'Sudah Hafal';
+    const moduleLabel =
+      session.config.module === 'n5_vocab'
+        ? 'Kosakata JLPT N5'
+        : session.config.module === 'n5_kanji'
+          ? 'Kanji JLPT N5'
+          : 'Bunpou JLPT N5';
+
+    return (
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-8 pb-20 md:py-14">
+        <div className="bg-white border border-[#E7E5E0] rounded-2xl p-6 sm:p-8 space-y-5 text-center">
+          <div className="w-12 h-12 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] text-[#D97706] flex items-center justify-center mx-auto">
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="font-display text-xl sm:text-2xl font-bold text-[#18181B]">
+              Belum Ada Materi {statusLabel} di Filter Ini
+            </h1>
+            <p className="text-sm text-[#64748B] leading-relaxed max-w-md mx-auto">
+              Mode latihan ini hanya mengambil soal dari materi <strong>{moduleLabel}</strong> yang
+              sudah Anda tandai <strong>{statusLabel}</strong>. Silakan tandai minimal 1 materi atau
+              ubah pengaturan latihan Anda.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 pt-2">
+            {onGoToN5Hub && (
+              <button
+                type="button"
+                onClick={() => onGoToN5Hub(bucket)}
+                className="inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 text-sm font-semibold text-white bg-[#D9381E] hover:bg-[#B92B14] rounded-xl transition-colors cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>Buka Materi {moduleLabel}</span>
+              </button>
+            )}
+            {onExitInvalidSession && (
+              <button
+                type="button"
+                onClick={onExitInvalidSession}
+                className="inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 text-sm font-semibold text-[#18181B] bg-[#FAF9F6] hover:bg-[#F0EEE9] border border-[#E7E5E0] rounded-xl transition-colors cursor-pointer"
+              >
+                <span>Kembali ke Pengaturan</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const currentQuestion = deckState?.question ?? null;
   if (!deckState || !currentQuestion) {

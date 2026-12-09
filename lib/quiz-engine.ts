@@ -28,6 +28,7 @@ import {
 export interface DeckInitSeed {
   answeredRecords?: Pick<QuizAnswerRecord, 'id' | 'prompt' | 'questionType' | 'exerciseFormat'>[];
   priorPrompts?: string[];
+  masteredIds?: string[];
 }
 
 export interface MatchPairItem {

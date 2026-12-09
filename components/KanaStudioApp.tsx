@@ -140,6 +140,7 @@ function normalizeQuizConfig(cfg: QuizConfig): QuizConfig {
       selectedGrammarIds: cfg.selectedGrammarIds,
       exerciseFormats: normalizeExerciseFormats(cfg.exerciseFormats),
       difficulty: normalizeDifficulty(cfg.difficulty),
+      masteredOnly: false,
     };
   }
 
@@ -170,6 +171,7 @@ function normalizeQuizConfig(cfg: QuizConfig): QuizConfig {
         : undefined,
     exerciseFormats: normalizeExerciseFormats(cfg.exerciseFormats),
     difficulty: normalizeDifficulty(cfg.difficulty),
+    masteredOnly: Boolean(cfg.masteredOnly),
   };
 }
 
@@ -183,6 +185,7 @@ function KanaStudioContent() {
   const [latestResult, setLatestResult] = useState<QuizSessionSummary | null>(null);
   const [viewingFromHistory, setViewingFromHistory] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
+  const [n5ActiveTab, setN5ActiveTab] = useState<'vocab' | 'kanji' | 'bunpou'>('vocab');
 
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(null);
@@ -350,6 +353,14 @@ function KanaStudioContent() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }, []);
+
+  const openN5HubTab = useCallback(
+    (tab: 'vocab' | 'kanji' | 'bunpou') => {
+      setN5ActiveTab(tab);
+      navigateTo('n5');
+    },
+    [navigateTo]
+  );
 
   const handleChangeConfig = useCallback((next: QuizConfig) => {
     const normalized = normalizeQuizConfig(next);
@@ -623,10 +634,12 @@ function KanaStudioContent() {
                 config={normalizeQuizConfig(config)}
                 activeSession={activeSession}
                 nowMs={nowMs}
+                n5Progress={n5Progress}
                 onChangeConfig={handleChangeConfig}
                 onStartNewSession={() => requestStartQuiz(config)}
                 onResumeSession={() => navigateTo('quiz')}
                 onDiscardActiveSession={handleDiscardActiveSession}
+                onOpenN5Hub={openN5HubTab}
               />
             )}
 
@@ -634,9 +647,18 @@ function KanaStudioContent() {
               <QuizActive
                 key={activeSession.id}
                 session={activeSession}
+                n5Progress={n5Progress}
                 priorPrompts={priorQuizPrompts}
                 onUpdateSession={handleUpdateActiveSession}
                 onCompleteSession={handleCompleteSession}
+                onExitInvalidSession={() => {
+                  handleDiscardActiveSession();
+                  navigateTo('setup');
+                }}
+                onGoToN5Hub={(tab) => {
+                  handleDiscardActiveSession();
+                  openN5HubTab(tab);
+                }}
               />
             )}
 
@@ -645,10 +667,12 @@ function KanaStudioContent() {
                 config={normalizeQuizConfig(config)}
                 activeSession={null}
                 nowMs={nowMs}
+                n5Progress={n5Progress}
                 onChangeConfig={handleChangeConfig}
                 onStartNewSession={() => requestStartQuiz(config)}
                 onResumeSession={() => navigateTo('quiz')}
                 onDiscardActiveSession={handleDiscardActiveSession}
+                onOpenN5Hub={openN5HubTab}
               />
             )}
 
@@ -670,6 +694,8 @@ function KanaStudioContent() {
             {view === 'n5' && (
               <JlptN5Hub
                 n5Progress={n5Progress}
+                initialTab={n5ActiveTab}
+                onActiveTabChange={setN5ActiveTab}
                 onToggleMastered={handleToggleN5Mastered}
                 onStartN5Quiz={requestStartQuiz}
                 defaultDuration={config.durationMinutes}
@@ -742,6 +768,7 @@ function KanaStudioContent() {
 
       <StartQuizConfirmModal
         config={pendingStartConfig}
+        n5Progress={n5Progress}
         hasExistingActiveSession={hasValidActiveSession}
         onCancel={() => setPendingStartConfig(null)}
         onConfirm={(confirmedConfig) => {
