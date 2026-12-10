@@ -24,6 +24,7 @@ import { getMasteredIdsForModule, getN5BucketForModule } from '@/lib/n5-mastered
 import {
   BankToken,
   MatchPairItem,
+  PriorAnswerSeedRecord,
   QuestionDeckGenerator,
   QuizQuestion,
   shuffleArray,
@@ -33,12 +34,14 @@ import { QuizLoadingSkeleton } from './LoadingSkeleton';
 
 interface DeckLike {
   nextQuestion(): QuizQuestion;
+  recordOutcome?: (question: QuizQuestion, isCorrect: boolean) => void;
 }
 
 interface QuizActiveProps {
   session: ActiveQuizSession;
   n5Progress?: N5ProgressState;
   priorPrompts?: string[];
+  priorRecords?: PriorAnswerSeedRecord[];
   onUpdateSession: (updated: ActiveQuizSession) => void;
   onCompleteSession: (finalSession: ActiveQuizSession) => void;
   onExitInvalidSession?: () => void;
@@ -742,6 +745,7 @@ export default function QuizActive({
   session,
   n5Progress = DEFAULT_N5_PROGRESS,
   priorPrompts,
+  priorRecords,
   onUpdateSession,
   onCompleteSession,
   onExitInvalidSession,
@@ -752,6 +756,7 @@ export default function QuizActive({
 
   const latestSessionRef = useRef(session);
   const priorPromptsRef = useRef(priorPrompts ?? []);
+  const priorRecordsRef = useRef(priorRecords ?? []);
   const n5ProgressRef = useRef(n5Progress);
 
   useEffect(() => {
@@ -761,6 +766,10 @@ export default function QuizActive({
   useEffect(() => {
     priorPromptsRef.current = priorPrompts ?? [];
   }, [priorPrompts]);
+
+  useEffect(() => {
+    priorRecordsRef.current = priorRecords ?? [];
+  }, [priorRecords]);
 
   useEffect(() => {
     n5ProgressRef.current = n5Progress;
@@ -776,6 +785,7 @@ export default function QuizActive({
     const kanaDeck = new QuestionDeckGenerator(session.config, {
       answeredRecords: session.answers,
       priorPrompts,
+      priorRecords,
     });
     return {
       deck: kanaDeck,
@@ -797,6 +807,7 @@ export default function QuizActive({
         const n5Deck = new N5DeckGenerator(currentSession.config, {
           answeredRecords: currentSession.answers,
           priorPrompts: priorPromptsRef.current,
+          priorRecords: priorRecordsRef.current,
           masteredIds,
         });
         if (!n5Deck.hasQuestions) {
@@ -861,6 +872,9 @@ export default function QuizActive({
   const handleRecordAnswer = useCallback(
     (answerRecord: QuizAnswerRecord) => {
       if (completedRef.current) return;
+      if (deckState && deckState.question.id === answerRecord.id) {
+        deckState.deck.recordOutcome?.(deckState.question, answerRecord.isCorrect);
+      }
       const nextSession: ActiveQuizSession = {
         ...latestSessionRef.current,
         answers: [...latestSessionRef.current.answers, answerRecord],
@@ -868,7 +882,7 @@ export default function QuizActive({
       latestSessionRef.current = nextSession;
       onUpdateSession(nextSession);
     },
-    [onUpdateSession]
+    [deckState, onUpdateSession]
   );
 
   const handleNextQuestion = useCallback(() => {

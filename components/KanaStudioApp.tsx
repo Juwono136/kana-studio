@@ -572,14 +572,22 @@ function KanaStudioContent() {
   );
   const isCloudSynced = Boolean(authUser && authUser.emailVerified);
 
-  const priorQuizPrompts = useMemo(() => {
-    if (!activeSession) return [];
+  const priorQuizSeed = useMemo(() => {
+    if (!activeSession) return { prompts: [] as string[], records: [] as { id: string; prompt: string; correctAnswer: string }[] };
     const targetModule = activeSession.config.module ?? 'kana';
-    return history
+    const matchingAnswers = history
       .filter((s) => (s.config.module ?? 'kana') === targetModule)
-      .slice(0, 4)
-      .flatMap((s) => s.answers.map((a) => a.prompt))
-      .slice(-50);
+      .slice(0, 8)
+      .flatMap((s) => s.answers)
+      .slice(-120);
+    return {
+      prompts: matchingAnswers.map((a) => a.prompt),
+      records: matchingAnswers.map((a) => ({
+        id: a.id,
+        prompt: a.prompt,
+        correctAnswer: a.correctAnswer,
+      })),
+    };
   }, [activeSession, history]);
 
   return (
@@ -648,7 +656,8 @@ function KanaStudioContent() {
                 key={activeSession.id}
                 session={activeSession}
                 n5Progress={n5Progress}
-                priorPrompts={priorQuizPrompts}
+                priorPrompts={priorQuizSeed.prompts}
+                priorRecords={priorQuizSeed.records}
                 onUpdateSession={handleUpdateActiveSession}
                 onCompleteSession={handleCompleteSession}
                 onExitInvalidSession={() => {
